@@ -1,0 +1,20 @@
+# Doxygen configuration for c5-probe.  Run:  doxygen   (output in docs/html)
+PROJECT_NAME           = "MeshLens C5 probe"
+PROJECT_BRIEF          = "Wi-Fi, Bluetooth and Zigbee/Thread probe for the Waveshare ESP32-C5-Touch-LCD-2.8"
+PROJECT_NUMBER         = 0.2.0
+OUTPUT_DIRECTORY       = build/doxygen
+INPUT                  = src README.md ../shared/wifi_diag/src
+FILE_PATTERNS          = *.h *.cpp *.md
+RECURSIVE              = NO
+USE_MDFILE_AS_MAINPAGE = README.md
+EXTRACT_ALL            = YES
+EXTRACT_STATIC         = YES
+EXTRACT_ANON_NSPACES   = NO
+JAVADOC_AUTOBRIEF      = YES
+MARKDOWN_SUPPORT       = YES
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+HAVE_DOT               = NO
+QUIET                  = YES
+WARN_IF_UNDOCUMENTED   = NO
+EXCLUDE_PATTERNS       = */.pio/*

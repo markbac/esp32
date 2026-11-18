@@ -1,0 +1,25 @@
+/**
+ * @file console.h
+ * @brief Serial console (USB, 115200): diagnostics, provisioning and remote control.
+ *
+ * | Command            | Effect                                                  |
+ * |--------------------|---------------------------------------------------------|
+ * | `i`                | status line: Wi-Fi, IP, RSSI, rotation, memory          |
+ * | `a`                | accelerometer reading                                   |
+ * | `s`                | Wi-Fi scan now                                          |
+ * | `z`                | Zigbee channel scan now                                 |
+ * | `d`                | dump the screen (see tools/screen.py)                   |
+ * | `t X Y`            | tap at screen X,Y                                       |
+ * | `g DY`             | drag by DY pixels                                       |
+ * | `r 0..3` / `r a`   | lock rotation / back to automatic                       |
+ * | `net SSID<TAB>PASS`| join a network and save it (MeshLens can provision over USB) |
+ * | `mode both|wifi|zigbee` | radio mode                                         |
+ */
+#pragma once
+
+namespace Console {
+
+/** Call from loop(): reads and runs complete lines. */
+void poll();
+
+}  // namespace Console

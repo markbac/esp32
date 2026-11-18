@@ -1,0 +1,11 @@
+{
+  "name": "wifi_diag",
+  "version": "0.1.0",
+  "description": "Wi-Fi diagnostics pages (connection, networks, channels, tests) for small ESP32 screens. Drawing via Adafruit GFX + U8g2_for_Adafruit_GFX; works at any resolution.",
+  "frameworks": "arduino",
+  "platforms": "espressif32",
+  "dependencies": {
+    "adafruit/Adafruit GFX Library": "^1.11.11",
+    "olikraus/U8g2_for_Adafruit_GFX": "^1.8.0"
+  }
+}

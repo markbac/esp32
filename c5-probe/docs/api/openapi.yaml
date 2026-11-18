@@ -1,0 +1,471 @@
+openapi: 3.1.0
+info:
+  title: MeshLens C5 probe API
+  version: 0.2.0
+  summary: Wi-Fi, Bluetooth LE and Zigbee/Thread observations from a MeshLens probe.
+  description: |
+    REST-style JSON over HTTP on port 80 of the probe (`c5-xxxxxx.local`).
+
+    **Discovery**: mDNS service `_hndprobe._tcp` (TXT: id, chip, bands, fw,
+    adopted) and a JSON UDP broadcast to port 47800 every 30 s
+    (`{"type":"hndprobe","id":...,"ip":...,"port":80,"adopted":false,...}`).
+
+    **Adoption**: `POST /api/adopt` shows a 6-digit code on the probe's
+    screen; `POST /api/adopt/confirm` with that code returns a bearer token.
+    Once adopted, every endpoint except `/api/info` and `/api/adopt*` needs
+    `Authorization: Bearer <token>` (401 otherwise).
+
+    **Model**: request / response only. Scans run on the probe on their own
+    schedule; `GET` returns the latest results with `age_s`. There is no push
+    channel yet (planned: Server-Sent Events at `/api/events`).
+
+    Every response carries `probe` (id), `time` (ISO 8601 UTC, empty until
+    NTP has synced) and `placement` when set. Errors are
+    `{"error": "<message>"}` with a 4xx status.
+servers:
+  - url: http://{host}
+    variables:
+      host:
+        default: c5-df2a68.local
+security:
+  - bearer: []
+tags:
+  - name: probe
+    description: Identity, adoption, placement, sensors
+  - name: wifi
+    description: Access points, clients, probe requests, alerts
+  - name: bluetooth
+    description: Bluetooth LE devices and trackers
+  - name: zigbee
+    description: IEEE 802.15.4 (Zigbee / Thread)
+
+paths:
+  /api/info:
+    get:
+      operationId: getInfo
+      tags: [probe]
+      summary: Identity, Wi-Fi link, capabilities, adoption and mode
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Info'}
+  /api/adopt:
+    post:
+      operationId: startAdoption
+      tags: [probe]
+      summary: Start pairing - shows a 6-digit code on the probe's screen for 5 minutes
+      security: []
+      responses:
+        '200':
+          description: Code shown
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      code_shown: {type: boolean}
+                      expires_s: {type: integer, example: 300}
+  /api/adopt/confirm:
+    post:
+      operationId: confirmAdoption
+      tags: [probe]
+      summary: Confirm pairing with the code shown on screen (3 attempts)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: {type: string, pattern: '^[0-9]{6}$'}
+      responses:
+        '200':
+          description: Adopted
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      token: {type: string, description: '32 hex characters'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /api/placement:
+    post:
+      operationId: setPlacement
+      tags: [probe]
+      summary: Set the room / spot shown on the probe
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                room: {type: string, maxLength: 39}
+                spot: {type: string, maxLength: 39}
+      responses:
+        '200': {description: Saved, content: {application/json: {schema: {$ref: '#/components/schemas/Envelope'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+  /api/env:
+    get:
+      operationId: getEnvironment
+      tags: [probe]
+      summary: Temperature, humidity, battery, motion
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      temp_c: {type: number}
+                      rh: {type: number}
+                      battery_v: {type: number, description: 'Above 4.3 V means USB power without a battery'}
+                      moving: {type: boolean}
+                      accel_g: {type: array, items: {type: number}, minItems: 3, maxItems: 3}
+  /api/wifi.json:
+    get:
+      operationId: getAccessPoints
+      tags: [wifi]
+      summary: Access points from scans, with signal history and security details
+      parameters:
+        - name: band
+          in: query
+          schema: {type: string, enum: ['2.4', '5']}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      band: {type: string}
+                      scans: {type: integer}
+                      age_s: {type: integer, description: 'Seconds since the last scan, -1 if none'}
+                      aps: {type: array, items: {$ref: '#/components/schemas/AccessPoint'}}
+  /api/air.json:
+    get:
+      operationId: getAirMonitor
+      tags: [wifi]
+      summary: Air monitor - client devices, probe requests, per-AP security from beacons
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      frames: {type: integer}
+                      hopping: {type: boolean}
+                      deauths_last_minute: {type: integer}
+                      clients: {type: array, items: {$ref: '#/components/schemas/Client'}}
+                      probes: {type: array, items: {$ref: '#/components/schemas/Prober'}}
+                      access_points: {type: array, items: {$ref: '#/components/schemas/BeaconInfo'}}
+  /api/alerts.json:
+    get:
+      operationId: getAlerts
+      tags: [wifi]
+      summary: Alerts from the Wi-Fi monitor and Bluetooth tracker check, newest first
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      alerts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            severity: {type: string, enum: [danger, warn, info]}
+                            text: {type: string}
+                            s_ago: {type: integer}
+  /api/ble.json:
+    get:
+      operationId: getBluetoothDevices
+      tags: [bluetooth]
+      summary: Bluetooth LE devices and trackers
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      devices: {type: array, items: {$ref: '#/components/schemas/BleDevice'}}
+  /api/zigbee.json:
+    get:
+      operationId: getZigbeeScan
+      tags: [zigbee]
+      summary: Last 802.15.4 channel scan
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ZigbeeScan'}
+  /api/zigbee:
+    post:
+      operationId: startZigbeeScan
+      tags: [zigbee]
+      summary: Start a channel scan (about 5 s)
+      responses:
+        '202': {description: Started, content: {application/json: {schema: {$ref: '#/components/schemas/Envelope'}}}}
+        '409': {$ref: '#/components/responses/Error'}
+  /api/zigbee/sniff:
+    post:
+      operationId: controlZigbeeSniffer
+      tags: [zigbee]
+      summary: Start / retune / stop the sniffer
+      description: In Both mode Wi-Fi is slower while sniffing; in Zigbee mode the probe is mostly unreachable meanwhile.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required: [channel]
+                  properties:
+                    channel: {type: integer, minimum: 11, maximum: 26}
+                    seconds: {type: integer, default: 60, description: '0 = until stopped'}
+                - type: object
+                  required: [stop]
+                  properties:
+                    stop: {const: true}
+      responses:
+        '202': {description: Accepted, content: {application/json: {schema: {$ref: '#/components/schemas/Envelope'}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /api/zigbee/devices.json:
+    get:
+      operationId: getZigbeeDevices
+      tags: [zigbee]
+      summary: Devices heard by the sniffer
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      sniffing: {type: boolean}
+                      channel: {type: integer}
+                      frames: {type: integer}
+                      frames_per_s: {type: number}
+                      devices: {type: array, items: {$ref: '#/components/schemas/ZigbeeNode'}}
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: Token from /api/adopt/confirm. Not required before adoption.
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error: {type: string}
+  schemas:
+    Envelope:
+      type: object
+      properties:
+        probe: {type: string, example: c5-df2a68}
+        time: {type: string, description: 'ISO 8601 UTC, empty before NTP sync'}
+        placement:
+          type: object
+          properties:
+            room: {type: string}
+            spot: {type: string}
+    Info:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            chip: {type: string, example: ESP32-C5}
+            board: {type: string}
+            firmware: {type: string}
+            bands: {type: array, items: {type: string}, example: ['2.4', '5']}
+            uptime_s: {type: integer}
+            adopted: {type: boolean}
+            pairing: {type: boolean}
+            mode: {type: string, enum: [Both, Wi-Fi, Zigbee]}
+            bluetooth: {type: boolean}
+            battery_v: {type: number}
+            capabilities: {type: array, items: {type: string}}
+            wifi:
+              type: object
+              properties:
+                connected: {type: boolean}
+                ssid: {type: string}
+                bssid: {type: string}
+                channel: {type: integer}
+                band: {type: string}
+                rssi: {type: integer}
+                ip: {type: string}
+    AccessPoint:
+      type: object
+      properties:
+        ssid: {type: string, description: 'Empty for hidden networks'}
+        hidden: {type: boolean}
+        revealed_ssid: {type: string, description: 'Hidden name learned from a probe response / association'}
+        bssid: {type: string}
+        channel: {type: integer}
+        band: {type: string}
+        rssi: {type: integer}
+        auth: {type: integer, description: 'ESP-IDF wifi_auth_mode_t'}
+        pairwise_cipher: {type: integer, description: 'ESP-IDF wifi_cipher_type_t'}
+        group_cipher: {type: integer}
+        akm: {type: string, description: 'Key management from beacons, e.g. "SAE PSK PSK-256"'}
+        pmf: {type: string, enum: [required, capable, 'off']}
+        phy: {type: array, items: {type: string, enum: [b, g, n, a, ac, ax, lr]}}
+        width_mhz: {type: integer}
+        wps: {type: boolean}
+        country: {type: string}
+        beacon_interval_tu: {type: integer}
+        clients: {type: integer, description: 'Devices seen on it in the last 10 minutes'}
+        wifi6: {type: boolean}
+        own: {type: boolean, description: 'Same network name as the probe''s'}
+        joined: {type: boolean}
+        seen_s_ago: {type: integer}
+        history: {type: array, items: {type: [integer, 'null']}, description: 'Signal per scan, oldest first; null = not seen'}
+    Client:
+      type: object
+      properties:
+        mac: {type: string}
+        bssid: {type: string}
+        random_mac: {type: boolean}
+        rssi: {type: integer, description: '0 if never heard sending'}
+        channel: {type: integer}
+        frames: {type: integer}
+        bytes: {type: integer}
+        seen_s_ago: {type: integer}
+    Prober:
+      type: object
+      properties:
+        mac: {type: string}
+        random_mac: {type: boolean}
+        rssi: {type: integer}
+        count: {type: integer}
+        wildcard: {type: boolean, description: 'Also sent "any network" probes'}
+        ssids: {type: array, items: {type: string}}
+        seen_s_ago: {type: integer}
+    BeaconInfo:
+      type: object
+      properties:
+        bssid: {type: string}
+        ssid: {type: string}
+        hidden: {type: boolean}
+        revealed_ssid: {type: string}
+        channel: {type: integer}
+        rssi: {type: integer}
+        security: {type: string}
+        akm: {type: string}
+        pairwise: {type: string}
+        group: {type: string}
+        pmf: {type: string}
+        wps: {type: boolean}
+        clients: {type: integer}
+    BleDevice:
+      type: object
+      properties:
+        address: {type: string}
+        address_type: {type: string, enum: [public, random, random-static]}
+        name: {type: string}
+        kind: {type: string, example: Apple Find My}
+        tracker: {type: boolean}
+        company_id: {type: integer}
+        company: {type: string}
+        services: {type: array, items: {type: string}, description: '16-bit UUIDs, hex'}
+        tx_power: {type: integer}
+        appearance: {type: integer}
+        connectable: {type: boolean}
+        rssi: {type: integer}
+        count: {type: integer}
+        first_seen_s_ago: {type: integer}
+        seen_s_ago: {type: integer}
+    ZigbeeScan:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            running: {type: boolean}
+            scans: {type: integer}
+            age_s: {type: integer}
+            error: {type: string}
+            own_wifi_24_channels: {type: array, items: {type: integer}}
+            recommended_channel: {type: integer}
+            channels:
+              type: array
+              items:
+                type: object
+                properties:
+                  channel: {type: integer}
+                  energy_avg: {type: integer, description: 'dBm'}
+                  energy_max: {type: integer}
+                  frames: {type: integer}
+                  overlaps_own_wifi: {type: boolean}
+            pans:
+              type: array
+              items:
+                type: object
+                properties:
+                  pan_id: {type: string, example: '0x72B2'}
+                  channel: {type: integer}
+                  kind: {type: string, enum: [zigbee, thread, unknown]}
+                  rssi: {type: integer}
+                  lqi: {type: integer}
+                  frames: {type: integer}
+                  beacon: {type: boolean}
+                  beacons: {type: integer}
+                  permit_join: {type: boolean}
+                  coordinator_seen: {type: boolean}
+                  ext_pan_id: {type: string}
+                  stack_profile: {type: integer}
+                  router_capacity: {type: boolean}
+                  name: {type: string, description: 'Thread network name'}
+    ZigbeeNode:
+      type: object
+      properties:
+        address: {type: string, description: '0xABCD (short) or 16 hex digits (extended)'}
+        pan_id: {type: string}
+        frames: {type: integer}
+        data: {type: integer}
+        commands: {type: integer}
+        beacons: {type: boolean}
+        secured: {type: boolean, description: 'MAC-secured frames (Thread)'}
+        rssi: {type: integer}
+        lqi: {type: integer}
+        seen_s_ago: {type: integer}

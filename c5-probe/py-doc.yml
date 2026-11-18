@@ -1,0 +1,89 @@
+# Documentation of the MeshLens C5 probe, built with py-doc (github.com/markbac/py-doc).
+#   py-doc lint docs                     check the writing
+#   py-doc build                         Word, HTML and PDF of each document in build/docs
+#   py-doc c4 up docs/architecture/workspace.dsl    arrange the C4 views
+
+project:
+  name: MeshLens C5 probe
+
+outputs:
+  docx:
+    dir: build/docs
+  html:
+    dir: build/docs
+  pdf:
+    dir: build/docs
+
+content:
+  generators:
+    - {type: glossary, source: docs/glossary.yml, output: docs/gen/glossary.md, title: Glossary}
+    - {type: adr-index, source: docs/architecture/decisions, output: docs/gen/decisions.md, title: Decision index}
+    - {type: openapi, source: docs/api/openapi.yaml, output: docs/gen/api.md, heading_offset: 1, title: Reference}
+    - {type: documents, output: docs/gen/documents.md, title: Documents}
+
+documents:
+  user-guide:
+    sources:
+      - docs/guide/00_introduction.md
+      - docs/guide/01_screens.md
+      - docs/guide/02_setup.md
+      - docs/guide/03_detectors.md
+      - docs/guide/04_console.md
+      - {file: docs/gen/glossary.md, heading_offset: 1}
+    outputs:
+      docx: {toc: true}
+      html: {toc: true}
+      pdf: {toc: true}
+
+  architecture:
+    sources:
+      - docs/architecture/00_introduction.md
+      - structurizr: docs/architecture/workspace.dsl   # context, containers, components, dynamic views, deployment, catalogue
+        heading_offset: 1
+        diagrams: {engine: browser, format: png}
+      - docs/architecture/02_hardware.md
+      - docs/architecture/03_software.md
+      - docs/architecture/04_runtime.md
+      - docs/architecture/05_radio.md
+      - docs/architecture/06_detection.md
+      - docs/architecture/07_decisions.md
+      - {file: docs/gen/decisions.md, heading_offset: 1}
+      - {collection: decisions, heading_offset: 1}
+    outputs:
+      docx: {toc: true}
+      html: {toc: true}
+      pdf: {toc: true}
+
+  api:
+    sources:
+      - docs/api/00_introduction.md
+      - docs/gen/api.md
+    outputs:
+      docx: {toc: true}
+      html: {toc: true}
+      pdf: {toc: true}
+
+posters:
+  probe:
+    source: docs/poster/probe-poster.md
+    output: build/docs/probe-poster.html
+    pdf: true
+
+collections:
+  decisions: [docs/architecture/decisions/*.md]
+
+diagrams:
+  mermaid:
+    theme: neutral
+
+lint:
+  exclude: [gen]
+  acronyms:
+    scope: document
+    allowed: [API, BLE, CPU, DNS, GPIO, HTTP, HTTPS, I2C, IMU, JSON, LCD, LED, MAC, NTP, NVS, PAN, PMF, PNG, RAM, RGB, RSSI, SPI, SSID, BSSID, TCP, TLS, UDP, UI, USB, WPA, WPA2, WPA3, WPS, SAE, PSK, OWE, LQI, PSRAM, SDK, RF, AP, IDF, ESP, OTA, PC, ADC, PWM, SVG, MCU, CRC, FCS, UUID, IEEE, DSL, YAML, WSL, ADR, LE, OK, AKM, ESP32, ST7789, MOSI, SCLK, SDA, SCL, INT, EXIO0, EXIO1, RISC, MADCTL, ISO, UTC, REST, RSN, SHA, TXT, UPS, COM, ASUS, WROOM, N32R8, EXT,
+            # labels on the probe's screen
+            ABOUT, AGAIN, ALERTS, ALL, BACK, CHANNELS, CLIENTS, COLDER, DEVICES, FORGET, HOP, JOIN, LINK, LISTEN, MESHLENS, MINE, NAMED,
+            NETWORKS, OPEN, PROBE, PROBES, RADIO, SCAN, SCREEN, SETUP, SHIFT, SHOW, SNIFF, SPEED, TRACKERS, WARMER, ZIGBEE, BT, CANCEL, STOP]
+
+reports:
+  path: build/docs/report.json

@@ -1,0 +1,28 @@
+/**
+ * @file app.h
+ * @brief The application: tabs, alert banner, page dispatch and the frame loop.
+ */
+#pragma once
+#include <Arduino.h>
+
+struct Page;
+
+namespace App {
+
+/** Set up input handlers and open the first tab. Call after the modules' begin(). */
+void begin();
+
+/** Call from loop(): radio policy, events (pairing, alerts) and drawing. */
+void poll();
+
+/** Switch to a tab (no-op if it is hidden in the current mode). */
+void open(const Page &p);
+
+/** The visible tab. */
+const Page &current();
+
+/** Simulated input from the serial console (screen coordinates). */
+void tap(int x, int y);
+void drag(int dy);
+
+}  // namespace App
