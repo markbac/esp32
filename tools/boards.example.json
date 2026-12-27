@@ -1,0 +1,11 @@
+{
+  "boards": [
+    {
+      "name": "Example C5 board",
+      "serial": "AA:BB:CC:DD:EE:FF",
+      "chip": "esp32c5",
+      "project": "c5-probe",
+      "env": "waveshare_c5_lcd28"
+    }
+  ]
+}

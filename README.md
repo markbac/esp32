@@ -43,6 +43,24 @@ weather-display/
   scripts/                 Flash-size check, Windows flash helper, build tweaks
 ```
 
+## Flashing by serial number
+
+COM numbers move between boards, so `tools/flash.py` finds a board by its USB serial number, checks the chip's MAC address, and refuses a project that does not belong to it. It needs `pip install esptool pyserial`.
+
+```bash
+python tools/flash.py list                          # connected and registered boards
+python tools/flash.py flash c6-flap-clock --build   # build, then flash
+python tools/flash.py flash c6-flap-clock --dry-run # check everything, write nothing
+python tools/flash.py add ../lumastrip --env lumastrip --name "LumaStrip"
+```
+
+- `add` registers the one new board that is plugged in. Boards are kept in `tools/boards.json`, which is git-ignored; `tools/boards.example.json` shows the format.
+- Without `--build` it flashes the last build, and refuses if the source has changed since. `--as-built` accepts the older build.
+- Boards whose USB chip has no serial number need `--port COMx`. The MAC address is still checked.
+- Saved settings such as Wi-Fi details are kept.
+
+Tests, no board needed: `python -m unittest discover -s tools`
+
 ## Continuous integration
 
 Every push and pull request builds both boards, fails if a firmware image passes 98% of its flash slot, runs `pio check` (cppcheck) and scans the history for committed secrets. `include/secrets.h` is git-ignored and must never be committed.

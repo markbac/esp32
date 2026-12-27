@@ -1,0 +1,3 @@
+# Real board serial numbers stay on this PC.
+boards.json
+__pycache__/
