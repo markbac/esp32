@@ -2,18 +2,19 @@
 
 ## Finding your way
 
-Six tabs sit along the bottom in portrait and down the right in landscape. Every page is laid out the same way:
+The probe starts on **HOME**, which fills the screen; **Tools** there opens the rest. Seven tabs sit along the bottom in portrait and down the right in landscape. Every page but HOME is laid out the same way:
 
 1. **Views**: chips across the top choose what the tab shows, such as LINK or NETWORKS.
 1. **Header**: the title on the left and live status on the right.
 1. **Content**: drag a list to scroll it; tap a row for its details.
 1. **Action**: at most one button at the bottom, such as SCAN AGAIN.
 
-A detail view has a BACK button instead of the views. Tapping the open tab again goes back to its first view. A new alert shows a banner over any page; tap it to see the alert.
+A detail view has a BACK button instead of the views. Tapping the open tab again goes back to its first view. A new alert shows a banner over any page (over HOME, only a serious one); tap it to see the alert. After a minute without a touch the probe goes back to HOME, but not while it scans, sniffs, hops, pairs or shows the keyboard; the SPEED view stays for 5 minutes.
 
 ```mermaid title="Tabs and their views"
 mindmap
   root((Probe))
+    HOME
     WI-FI
       LINK
       NETWORKS
@@ -48,6 +49,19 @@ A dot on a tab means something is happening there:
 - amber on SETUP: a pairing code waits;
 - orange on ZIGBEE: it scans or sniffs;
 - blue on DEVICES: it hops.
+
+## HOME
+
+[[CAPTION:Table]] What HOME shows
+
+| Part | Shows |
+|---|---|
+| Top | Whether the router and the internet answer, and the router's ping; the room's temperature and humidity (grey when over 30 minutes old); the time |
+| Lights | A button each, amber when on. It changes as you tap it, and goes back if the light did not follow. "No answer" means the light or LumaBoard can't be reached |
+| All off | Switches off every light on the page that is on |
+| Bottom | The latest alert you have not seen (tap it for ALERTS), and Tools |
+
+Lights and temperature come from [LumaBoard](https://markbac.github.io/lumaboard/): set `LUMABOARD_URL` in `include/secrets.h`, and list the lights in LumaBoard's `lights.entities` and the thermometer in `lights.room`. Which lights have a button is in `src/desk_data.h`. HOME only uses the network while it is open.
 
 ## WI-FI
 

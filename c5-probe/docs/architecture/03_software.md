@@ -39,11 +39,11 @@ digraph layers {
 | Platform | `settings`, `net`, `sensors`, `display`, `input`, `console` | Saved settings, the probe's own Wi-Fi link, sensor sampling, frame buffer and orientation, touch gestures, serial commands |
 | Radios | `wifi_scan`, `air_monitor`, `ble_scan`, `zigbee_scan`, `radio` | The four kinds of observation, and the one policy that shares the radio between them |
 | Service | `probe` | MeshLens identity, discovery, adoption and the JSON API |
-| UI | `ui`, `keyboard`, `app`, `page_*`, `wifi_diag` | Drawing kit, keyboard, tab bar and frame loop, the six tabs, the shared Wi-Fi pages |
+| UI | `ui`, `keyboard`, `app`, `page_*`, `wifi_diag` | Drawing kit, keyboard, tab bar and frame loop, the seven tabs, the shared Wi-Fi pages |
 
 ## The page interface
 
-A tab is a `Page`: a record of callbacks and nothing else. The app keeps the six records in order and asks each one whether it is available. That builds the tab bar for the current radio mode. It asks the visible one what it needs from the radio, and passes it taps, drags and the draw call.
+A tab is a `Page`: a record of callbacks and nothing else. The app keeps the seven records in order and asks each one whether it is available. That builds the tab bar for the current radio mode. It asks the visible one what it needs from the radio, and passes it taps, drags and the draw call.
 
 ```plantuml title="Page, demand and settings"
 @startuml
@@ -97,7 +97,7 @@ Config *-- Mode
 @enduml
 ```
 
-[[CAPTION:Table]] The six pages
+[[CAPTION:Table]] The seven pages
 
 | Page | Views | Demand | Available when |
 |---|---|---|---|

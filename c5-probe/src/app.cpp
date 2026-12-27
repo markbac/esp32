@@ -7,6 +7,7 @@
 #include "air_monitor.h"
 #include "display.h"
 #include "input.h"
+#include "keyboard.h"
 #include "pages.h"
 #include "probe.h"
 #include "radio.h"
@@ -17,12 +18,14 @@ using namespace Ui;
 
 namespace App {
 
-static const Page *const ALL[] = {&Pages::wifi, &Pages::devices, &Pages::zigbee,
+static const Page *const ALL[] = {&Pages::home, &Pages::wifi, &Pages::devices, &Pages::zigbee,
                                   &Pages::bluetooth, &Pages::alerts, &Pages::setup};
 static constexpr int N_ALL = sizeof ALL / sizeof ALL[0];
-static const Page *page = &Pages::wifi;
+static const Page *page = &Pages::home;
 static uint32_t seenAlerts = 0;               // alert serial the user has looked at
 static uint32_t bannerUntil = 0, bannerSerial = 0;
+static uint32_t lastInput = 0;                // last touch, for going back to HOME
+static constexpr uint32_t HOME_AFTER_MS = 60000, HOME_AFTER_TEST_MS = 300000;
 
 static bool isAvailable(const Page &p) { return !p.available || p.available(); }
 static bool isFullscreen() { return page->fullscreen && page->fullscreen(); }
@@ -44,7 +47,11 @@ static Rect tabRect(int i, int n) {
   return {i * tw, SH - TAB_H, i == n - 1 ? SW - i * tw : tw, TAB_H};
 }
 
+/** HOME fills the screen but still shows banners; the keyboard doesn't. */
+static bool bannerAllowed() { return !isFullscreen() || page == &Pages::home; }
+
 const Page &current() { return *page; }
+bool unseenAlerts() { return AirMonitor::alertSerial() != seenAlerts; }
 
 void open(const Page &p) {
   if (&p == page || !isAvailable(p)) return;
@@ -71,10 +78,12 @@ static void drawTabs() {
     if (on) canvas->fillRoundRect(r.x + 2, r.y + 2, r.w - 4, r.h - 4, 6, SELECTED);
     uint16_t col = on ? WHITE : GREY;
     icon(tabs[i]->icon, r.x + r.w / 2, r.y + r.h / 2 - 6, on ? ACCENT : GREY);
-    textC(u8g2_font_5x7_tr, col, r.x + r.w / 2, r.y + r.h / 2 + 14, tabs[i]->label);
+    // Seven tabs are tight in portrait: a smaller label where the usual one won't fit.
+    const uint8_t *f = textW(u8g2_font_5x7_tr, tabs[i]->label) <= r.w - 2 ? u8g2_font_5x7_tr : u8g2_font_4x6_tr;
+    textC(f, col, r.x + r.w / 2, r.y + r.h / 2 + 14, tabs[i]->label);
     // Status dots: unseen alert, pairing waiting, Zigbee busy, hopping.
     uint16_t dot = 0;
-    if (tabs[i] == &Pages::alerts && AirMonitor::alertSerial() != seenAlerts) dot = BAD;
+    if (tabs[i] == &Pages::alerts && unseenAlerts()) dot = BAD;
     if (tabs[i] == &Pages::setup && Probe::pairingCode()[0]) dot = AMBER;
     if (tabs[i] == &Pages::zigbee && (ZigbeeScan::running() || ZigbeeScan::sniffing())) dot = ZB;
     if (tabs[i] == &Pages::devices && AirMonitor::hopping()) dot = ACCENT;
@@ -89,10 +98,12 @@ static void drawBanner() {
   uint32_t s = AirMonitor::alertSerial();
   if (s != bannerSerial) {  // new alert: show it unless the alerts page is open
     bannerSerial = s;
-    if (page != &Pages::alerts) bannerUntil = millis() + 10000;
-    if (AirMonitor::alert(0).sev == AirMonitor::DANGER) Display::wake();
+    bool danger = AirMonitor::alert(0).sev == AirMonitor::DANGER;
+    // HOME has its own line for alerts, so only serious ones pop up over it.
+    if (page != &Pages::alerts && (page != &Pages::home || danger)) bannerUntil = millis() + 10000;
+    if (danger) Display::wake();
   }
-  if (millis() > bannerUntil || isFullscreen()) return;
+  if (millis() > bannerUntil || !bannerAllowed()) return;
   const auto &a = AirMonitor::alert(0);
   Rect r = bannerRect();
   uint16_t col = a.sev == AirMonitor::DANGER ? BAD : a.sev == AirMonitor::WARN ? AMBER : ACCENT;
@@ -121,13 +132,14 @@ static void drawFrame() {
 
 // ---------------------------------------------------------------- input
 void tap(int x, int y) {
+  lastInput = millis();
   layout(isFullscreen());
+  if (bannerAllowed() && millis() < bannerUntil && bannerRect().hit(x, y)) {
+    bannerUntil = 0;
+    open(Pages::alerts);
+    return;
+  }
   if (!isFullscreen()) {
-    if (millis() < bannerUntil && bannerRect().hit(x, y)) {
-      bannerUntil = 0;
-      open(Pages::alerts);
-      return;
-    }
     const Page *tabs[N_ALL];
     int n = visibleTabs(tabs);
     for (int i = 0; i < n; i++)
@@ -144,6 +156,7 @@ void tap(int x, int y) {
 }
 
 void drag(int dy) {
+  lastInput = millis();
   if (page->drag) page->drag(dy);
 }
 
@@ -170,6 +183,12 @@ void poll() {
     Display::wake();
   }
   wasPairing = pairing;
+
+  // Left alone: back to HOME, unless something is running or being typed.
+  if (Input::touching() || pairing || Keyboard::active() || AirMonitor::hopping() || ZigbeeScan::running() ||
+      ZigbeeScan::sniffing())
+    lastInput = millis();
+  if (page != &Pages::home && millis() - lastInput > (d.speedTest ? HOME_AFTER_TEST_MS : HOME_AFTER_MS)) open(Pages::home);
   if (page == &Pages::alerts) seenAlerts = AirMonitor::alertSerial();
 
   static uint32_t lastDraw = 0;

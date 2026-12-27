@@ -23,6 +23,7 @@ void layout(bool fullscreen) {
 // ---------------------------------------------------------------- text
 void text(const uint8_t *font, uint16_t col, int x, int y, const char *s) {
   u8f.setFont(font);
+  u8f.setFontMode(1);  // setFont() goes back to an opaque background
   u8f.setForegroundColor(col);
   u8f.setCursor(x, y);
   u8f.print(s);
@@ -192,6 +193,12 @@ static void arc(int cx, int cy, int r, uint16_t col) {  // upper quarter-circle 
 }
 void icon(Icon i, int cx, int cy, uint16_t c) {
   switch (i) {
+    case Icon::Home:  // house
+      canvas->drawLine(cx - 9, cy, cx, cy - 8, c);
+      canvas->drawLine(cx, cy - 8, cx + 9, cy, c);
+      canvas->drawRect(cx - 6, cy, 13, 8, c);
+      canvas->fillRect(cx - 1, cy + 3, 3, 5, c);
+      break;
     case Icon::WiFi:
       canvas->fillCircle(cx, cy + 6, 2, c);
       arc(cx, cy + 6, 6, c);

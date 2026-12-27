@@ -21,6 +21,9 @@ void open(const Page &p);
 /** The visible tab. */
 const Page &current();
 
+/** True when an alert has come in since ALERTS was last open. */
+bool unseenAlerts();
+
 /** Simulated input from the serial console (screen coordinates). */
 void tap(int x, int y);
 void drag(int dy);

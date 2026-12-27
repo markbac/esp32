@@ -1,6 +1,6 @@
 /**
  * @file pages.h
- * @brief The page interface and the six pages.
+ * @brief The page interface and the seven pages.
  *
  * Each tab is a Page: a set of callbacks the app calls. Pages own their
  * state (selected view, scroll position, detail view) and draw into the
@@ -8,6 +8,7 @@
  *
  * | Tab     | Views (sub-navigation)                  | Hidden when        |
  * |---------|-----------------------------------------|--------------------|
+ * | HOME    | - (fills the screen)                    |                    |
  * | WI-FI   | LINK, NETWORKS, CHANNELS, SPEED         |                    |
  * | DEVICES | CLIENTS, PROBES (+ HOP ALL action)      | Zigbee mode        |
  * | ZIGBEE  | SCAN, SNIFF                             | Wi-Fi mode         |
@@ -36,7 +37,7 @@ struct Page {
 };
 
 namespace Pages {
-extern const Page wifi, devices, zigbee, bluetooth, alerts, setup;
+extern const Page home, wifi, devices, zigbee, bluetooth, alerts, setup;
 
 /** Open a specific view (used by the app for banners and pairing). */
 void showAlerts();

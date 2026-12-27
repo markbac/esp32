@@ -23,6 +23,7 @@
 #include "ble_scan.h"
 #include "board.h"
 #include "console.h"
+#include "desk.h"
 #include "display.h"
 #include "input.h"
 #include "net.h"
@@ -53,6 +54,8 @@ void setup() {
   AirMonitor::begin();
   BleScan::begin();
   Probe::begin();
+
+  Desk::begin();
 
   App::begin();
   Serial.printf("# ready: heap %u, psram %u\n", ESP.getFreeHeap(), ESP.getFreePsram());

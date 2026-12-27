@@ -42,7 +42,7 @@ flowchart TD
 
 | Mode | Tabs | While the Zigbee sniffer runs |
 |---|---|---|
-| Both | all six | about 40 % of pings to the probe are lost |
+| Both | all seven | about 40 % of pings to the probe are lost |
 | Wi-Fi | no ZIGBEE | – |
 | Zigbee | no DEVICES | the probe is mostly unreachable over Wi-Fi |
 

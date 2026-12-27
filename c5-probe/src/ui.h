@@ -98,7 +98,7 @@ int row(int y, const char *k, const char *v, uint16_t col, int valX, int clipTop
 void empty(int y, const char *line1, const char *line2 = nullptr);
 
 // ---------------------------------------------------------------- icons
-enum class Icon : uint8_t { WiFi, Devices, Zigbee, Bluetooth, Alerts, Setup };
+enum class Icon : uint8_t { Home, WiFi, Devices, Zigbee, Bluetooth, Alerts, Setup };
 /** 18x18 tab icon centred on cx, cy. */
 void icon(Icon i, int cx, int cy, uint16_t col);
 

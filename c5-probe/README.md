@@ -6,7 +6,10 @@ It listens only (plus the standard Zigbee beacon request); it never transmits at
 
 ## Using it
 
-Six tabs, chosen by icon: along the bottom in portrait, down the right in landscape. Every page has
+It starts on **HOME**: network state, room temperature, clock and office light buttons (through LumaBoard,
+`LUMABOARD_URL` in `secrets.h`). **Tools** opens the rest, and it returns to HOME after a minute untouched.
+
+The tabs, chosen by icon: along the bottom in portrait, down the right in landscape. Every page has
 the same shape: **views** (chips across the top), a **header** (title, live status on the right), the
 **content** (drag lists to scroll; tap a row for details), and at most one **action button** at the bottom.
 Detail views replace the chips and have a BACK button.
@@ -74,7 +77,8 @@ src/
   ui.*                drawing kit: layout, chips, header, rows, icons, SubCanvas
   keyboard.*          on-screen keyboard
   app.*               tabs, alert banner, page dispatch, frame loop
-  pages.h, page_*.cpp the six tabs (each a `Page` of callbacks)
+  desk.*, desk_data.h HOME's lights, temperature and network state (test/test_desk.cpp runs on a PC)
+  pages.h, page_*.cpp the seven tabs (each a `Page` of callbacks)
 ../shared/wifi_diag   LINK / CHANNELS / SPEED pages, shared with the C6 clock
 docs/api/openapi.yaml     API description
 tools/screen.py       screenshots and taps over serial
