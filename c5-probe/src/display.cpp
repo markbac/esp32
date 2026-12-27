@@ -19,8 +19,10 @@ static uint8_t shownLevel = 255;
 
 // Which accelerometer reading means which way up: rotation r is used while
 // gravity points along GRAVITY_AXIS[r] (0 = x, 1 = y) with sign GRAVITY_SIGN[r].
-static const uint8_t GRAVITY_AXIS[4] = {1, 0, 1, 0};
-static const int8_t GRAVITY_SIGN[4] = {+1, -1, -1, +1};
+// The QMI8658 sits on the back: seen from the front in portrait (rotation 0) its
+// +x points down and its +y left. At rest it reads +1 g on the axis pointing up.
+static const uint8_t GRAVITY_AXIS[4] = {0, 1, 0, 1};
+static const int8_t GRAVITY_SIGN[4] = {-1, -1, +1, +1};
 
 /** Rotation for a gravity reading, or -1 when lying flat / unclear. */
 static int rotationFor(float ax, float ay, float az) {
