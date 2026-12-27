@@ -29,6 +29,12 @@ void lightButton(const Desk::Rect &r, const char *name, const Desk::LightState &
   canvas->fillRoundRect(r.x, r.y, r.w, r.h, 7, on ? LIT : ok ? PANEL : BLACK);
   canvas->drawRoundRect(r.x, r.y, r.w, r.h, 7, on ? LIT : DARK);
   const int cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+  if (!lost && s.offline) {
+    canvas->drawRoundRect(r.x, r.y, r.w, r.h, 7, BAD);
+    textC(u8g2_font_helvB12_tr, GREY, cx, cy, name);
+    textC(u8g2_font_helvB08_tr, BAD, cx, cy + 15, "Offline");
+    return;
+  }
   textC(u8g2_font_helvB12_tr, on ? LIT_TEXT : ok ? WHITE : MID, cx, cy, name);
   textC(u8g2_font_helvR08_tr, on ? LIT_TEXT : ok ? GREY : MID, cx, cy + 15, ok ? (on ? "On" : "Off") : "No answer");
 }
@@ -129,8 +135,17 @@ void tap(int x, int y) {
   }
 }
 
+/** Holding a light's button opens its settings. */
+bool hold(int x, int y) {
+  const Desk::Snapshot s = Desk::get();
+  int h = Desk::hit(Desk::layout(CW, CH, show(s.printer)), x, y);
+  if (h < 0 || h >= Desk::NUM_LIGHTS || s.lost || !s.lights[h].known) return false;
+  Pages::showLamp(h);
+  return true;
+}
+
 bool fullscreen() { return true; }
 
 }  // namespace
 
-const Page Pages::home = {"HOME", Ui::Icon::Home, enter, leave, draw, tap, nullptr, nullptr, nullptr, fullscreen};
+const Page Pages::home = {"HOME", Ui::Icon::Home, enter, leave, draw, tap, nullptr, nullptr, nullptr, fullscreen, hold};

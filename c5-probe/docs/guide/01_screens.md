@@ -58,11 +58,22 @@ A dot on a tab means something is happening there:
 | Part | Shows |
 |---|---|
 | Top | Whether the router and the internet answer, and the router's ping; the room's temperature and humidity (grey when over 30 minutes old); the time |
-| Lights | A button each, amber when on. It changes as you tap it, and goes back if the light did not follow. "No answer" means the light or LumaBoard can't be reached |
+| Lights | A button each, amber when on. It changes as you tap it, and goes back if the light did not follow. A red "Offline" means that light is off the network; "No answer" means LumaBoard or Home Assistant can't be reached. Hold a button for the light's settings |
 | All off | Switches off every light on the page that is on |
 | Bottom | The latest alert you have not seen (tap it for ALERTS), and Tools |
 
 Lights and temperature come from [LumaBoard](https://markbac.github.io/lumaboard/): set `LUMABOARD_URL` in `include/secrets.h`, and list the lights in LumaBoard's `lights.entities` and the thermometer in `lights.room`. Which lights have a button is in `src/desk_data.h`. HOME only uses the network while it is open.
+
+### Lamp settings
+
+Hold a light's button for half a second. Its page shows only what that light can do:
+
+- **Brightness** and **White** (warm to cool): slide or tap. The lamp changes when you lift your finger.
+- **Eight colours**. The one in use has a white ring; touch the White bar to go back to white.
+- **On/Off**. Choosing a brightness, colour or effect also turns the lamp on.
+- **Effects**, for the floor lamp: twelve favourites. Tap the one that is running to go back to white.
+
+Lamps can take a few seconds to follow. The favourites and the lamp that has them are in `src/lamp_data.h`; their names must be ones Home Assistant lists for the lamp. A lamp that Home Assistant keeps showing as on after it goes offline needs its `status` sensor in LumaBoard's `lights.entities`.
 
 ### The 3D printer
 

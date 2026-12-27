@@ -10,6 +10,8 @@
  * | `z`                | Zigbee channel scan now                                 |
  * | `d`                | dump the screen (see tools/screen.py)                   |
  * | `t X Y`            | tap at screen X,Y                                       |
+ * | `h X Y`            | hold at screen coordinates                              |
+ * | `m X Y X2`         | put a finger down and slide it sideways to X2           |
  * | `g DY`             | drag by DY pixels                                       |
  * | `r 0..3` / `r a`   | lock rotation / back to automatic                       |
  * | `net SSID<TAB>PASS`| join a network and save it (MeshLens can provision over USB) |

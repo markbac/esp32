@@ -26,12 +26,17 @@ static constexpr int8_t WAKE = -1, PRINTER_LIGHT = NUM_LIGHTS;
 struct Cmd {
   int8_t light;  // a light's number, PRINTER_LIGHT, or WAKE
   bool on;
+  bool adjust = false;  // set `ask` rather than switch
+  bool turnsOn = false;  // it was off before
+  LampAsk ask = {};
 };
 static SemaphoreHandle_t lock;
 static QueueHandle_t cmds;
 static volatile Open isOpen = Open::No;
 // Guarded by lock.
 static LightState lights[NUM_LIGHTS];
+static int lampIndex = 0;
+static LampState lamp;
 static Room room;
 static Pings pings;
 static uint32_t replyMs = 0;
@@ -84,28 +89,45 @@ static bool sendLight(const Cmd &c) {
   const bool own = c.light == PRINTER_LIGHT;
   if (!http.begin(own ? LUMABOARD_URL "/api/printer/light" : LUMABOARD_URL "/api/lights/set")) return false;
   http.addHeader("Content-Type", "application/json");
-  char body[96];
+  char body[128];
   if (own) snprintf(body, sizeof body, "{\"on\":%s}", c.on ? "true" : "false");
-  else snprintf(body, sizeof body, "{\"entity\":\"%s\",\"on\":%s}", LIGHTS[c.light].id, c.on ? "true" : "false");
+  else if (c.adjust) {
+    int n = snprintf(body, sizeof body, "{\"entity\":\"%s\",", LIGHTS[c.light].id);
+    char *p = body + n;
+    const size_t left = sizeof body - n;
+    const int v = c.ask.value;
+    switch (c.ask.kind) {
+      case LampAsk::Bright: snprintf(p, left, "\"brightness\":%d}", v); break;
+      case LampAsk::White: snprintf(p, left, "\"white\":%d}", v); break;
+      case LampAsk::Colour: snprintf(p, left, "\"rgb\":[%d,%d,%d]}", SWATCHES[v].r, SWATCHES[v].g, SWATCHES[v].b); break;
+      case LampAsk::Effect: snprintf(p, left, "\"effect\":\"%s\"}", EFFECTS[v].name); break;
+    }
+  } else snprintf(body, sizeof body, "{\"entity\":\"%s\",\"on\":%s}", LIGHTS[c.light].id, c.on ? "true" : "false");
   int code = http.POST(body);
   // A refusal by Home Assistant comes back as 200 with "ok": false.
   JsonDocument doc;
   bool ok = code == 200 && !deserializeJson(doc, http.getString()) && (doc["ok"] | false);
   http.end();
-  Serial.printf("# light %s %s: %s (%d)\n", own ? "Printer" : LIGHTS[c.light].name, c.on ? "on" : "off", ok ? "done" : "refused", code);
+  Serial.printf("# light %s %s: %s (%d)\n", own ? "Printer" : LIGHTS[c.light].name,
+                c.adjust ? body : c.on ? "on" : "off", ok ? "done" : "refused", code);
   return ok;
 }
 
-static bool readLights(bool withRoom) {
+/** The lights, with the office temperature or one lamp's settings (lampNo >= 0) as well. */
+static bool readLights(bool withRoom, int lampNo = -1) {
   HTTPClient http;
   http.setConnectTimeout(3000);
   http.setTimeout(6000);
-  if (!http.begin(withRoom ? LUMABOARD_URL "/api/lights?room=1" : LUMABOARD_URL "/api/lights")) return false;
+  String url = LUMABOARD_URL "/api/lights";
+  if (withRoom) url += "?room=1";
+  else if (lampNo >= 0) url += String("?detail=") + LIGHTS[lampNo].id;
+  if (!http.begin(url)) return false;
   String body;
   if (http.GET() == 200) body = http.getString();
   http.end();
   Lock l;
   if (!parse(body.c_str(), lights, room, millis())) return false;
+  if (lampNo >= 0 && lampNo == lampIndex) parseLamp(body.c_str(), LIGHTS[lampNo].id, lamp, millis());
   replyMs = millis();
   replied = true;
   return true;
@@ -136,7 +158,8 @@ static void task(void *) {
       if (c.light >= 0) {
         if (!Net::connected() || !sendLight(c)) {
           Lock l;
-          (c.light == PRINTER_LIGHT ? printer.light : lights[c.light]).refused();
+          if (c.adjust && c.light == lampIndex) lamp.refused();
+          if (!c.adjust || c.turnsOn) (c.light == PRINTER_LIGHT ? printer.light : lights[c.light]).refused();
         }
         // Look again straight away.
         if (c.light == PRINTER_LIGHT) printerAt = millis() - PRINTER_MS;
@@ -162,6 +185,10 @@ static void task(void *) {
       } else {
         readLights(false);
       }
+      lightsAt = millis();
+    }
+    if (haveBoard && page == Open::Lamp && (first || now - lightsAt >= LIGHTS_MS)) {
+      readLights(false, lampIndex);
       lightsAt = millis();
     }
     if (haveBoard && (first || now - printerAt >= PRINTER_MS) && !uxQueueMessagesWaiting(cmds)) {
@@ -198,6 +225,8 @@ Snapshot get() {
   Lock l;
   Snapshot s;
   memcpy(s.lights, lights, sizeof lights);
+  s.lampIndex = lampIndex;
+  s.lamp = lamp;
   s.room = room;
   s.lost = !replied || millis() - replyMs > LOST_MS;
   s.net = pings.state(Net::connected());
@@ -222,6 +251,20 @@ void allOff() {
   Lock l;
   for (int i = 0; i < NUM_LIGHTS; i++)
     if (usable(i) && lights[i].on) ask(i, false);
+}
+void chooseLamp(int i) {
+  Lock l;
+  if (i != lampIndex) lamp = LampState();
+  lampIndex = i;
+}
+void adjustLamp(const LampAsk &a) {
+  Lock l;
+  const int i = lampIndex;
+  if (!usable(i) || !lamp.known) return;
+  Cmd c = {(int8_t)i, true, true, !lights[i].on, a};
+  if (xQueueSend(cmds, &c, 0) != pdTRUE) return;
+  lamp.ask(a, millis());
+  if (c.turnsOn) lights[i].ask(true, millis());
 }
 void tapPrinterLight() {
   Lock l;

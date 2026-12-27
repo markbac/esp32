@@ -14,6 +14,7 @@ namespace Desk {
 struct LightState {
   static constexpr uint32_t SETTLE_MS = 10000;
   bool known = false, on = false, waiting = false;
+  bool offline = false;  ///< not known because the lamp is off the network
   uint32_t askedMs = 0;
   void ask(bool want, uint32_t now) {
     on = want;

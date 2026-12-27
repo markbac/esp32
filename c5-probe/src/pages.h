@@ -34,12 +34,17 @@ struct Page {
   void (*demand)(Radio::Demand &d);      ///< what this page needs from the radio
   bool (*available)();                   ///< false = tab hidden (mode / settings)
   bool (*fullscreen)();                  ///< true = hide the tab bar (e.g. keyboard)
+  bool (*hold)(int x, int y) = nullptr;  ///< finger kept still; true = used, so no tap follows
+  bool (*press)(int x, int y) = nullptr;  ///< finger landed; true = on a slider, which gets the next two
+  void (*slide)(int x, int y) = nullptr;
+  void (*release)() = nullptr;
 };
 
 namespace Pages {
-extern const Page home, printer, wifi, devices, zigbee, bluetooth, alerts, setup;
+extern const Page home, lamp, effects, printer, wifi, devices, zigbee, bluetooth, alerts, setup;
 
 /** Open a specific view (used by the app for banners and pairing). */
+void showLamp(int i);  ///< settings of one of the office lights
 void showAlerts();
 void showPairing();
 }  // namespace Pages

@@ -48,8 +48,8 @@ static Rect tabRect(int i, int n) {
   return {i * tw, SH - TAB_H, i == n - 1 ? SW - i * tw : tw, TAB_H};
 }
 
-/** HOME and the printer fill the screen but still show banners; the keyboard doesn't. */
-static bool onDesk() { return page == &Pages::home || page == &Pages::printer; }
+/** HOME, the lamp pages and the printer fill the screen but still show banners; the keyboard doesn't. */
+static bool onDesk() { return page == &Pages::home || page == &Pages::lamp || page == &Pages::effects || page == &Pages::printer; }
 static bool bannerAllowed() { return !isFullscreen() || onDesk(); }
 
 const Page &current() { return *page; }
@@ -133,10 +133,12 @@ static void drawFrame() {
 }
 
 // ---------------------------------------------------------------- input
+static bool onBanner(int x, int y) { return bannerAllowed() && millis() < bannerUntil && bannerRect().hit(x, y); }
+
 void tap(int x, int y) {
   lastInput = millis();
   layout(isFullscreen());
-  if (bannerAllowed() && millis() < bannerUntil && bannerRect().hit(x, y)) {
+  if (onBanner(x, y)) {
     bannerUntil = 0;
     open(Pages::alerts);
     return;
@@ -157,6 +159,30 @@ void tap(int x, int y) {
   if (x < CW && y < CH && page->tap) page->tap(x, y);
 }
 
+bool hold(int x, int y) {
+  lastInput = millis();
+  layout(isFullscreen());
+  return page->hold && x < CW && y < CH && !onBanner(x, y) && page->hold(x, y);
+}
+/** The page that took the finger keeps it, even if another one opens meanwhile. */
+static const Page *slider = nullptr;
+bool press(int x, int y) {
+  lastInput = millis();
+  layout(isFullscreen());
+  const bool taken = page->press && x < CW && y < CH && !onBanner(x, y) && page->press(x, y);
+  slider = taken ? page : nullptr;
+  return taken;
+}
+void slide(int x, int y) {
+  lastInput = millis();
+  if (slider == page && page->slide) page->slide(x, y);
+}
+void release() {
+  lastInput = millis();
+  if (slider == page && page->release) page->release();
+  slider = nullptr;
+}
+
 void drag(int dy) {
   lastInput = millis();
   if (page->drag) page->drag(dy);
@@ -164,7 +190,7 @@ void drag(int dy) {
 
 // ---------------------------------------------------------------- loop
 void begin() {
-  Input::begin({tap, drag});
+  Input::begin({tap, drag, hold, press, slide, release});
   if (page->enter) page->enter();
 }
 

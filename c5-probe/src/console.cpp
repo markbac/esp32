@@ -19,7 +19,7 @@
 namespace Console {
 
 static void run(char *line) {
-  int x, y;
+  int x, y, x2;
   if (!strcmp(line, "i")) {
     Serial.printf("# status: wifi %d, ip %s, ch %d, rssi %d, mode %s, rotation %d, uptime %lu s, heap %u (min %u), psram %u\n",
                   WiFi.status(), WiFi.localIP().toString().c_str(), Net::channel(), WiFi.RSSI(),
@@ -51,7 +51,14 @@ static void run(char *line) {
     Serial.printf("# mode %s\n", Settings::modeName(Settings::get().mode));
   } else if (sscanf(line, "t %d %d", &x, &y) == 2) {
     Display::wake();
-    App::tap(x, y);
+    if (App::press(x, y)) App::release();
+    else App::tap(x, y);
+  } else if (sscanf(line, "h %d %d", &x, &y) == 2) {
+    Display::wake();
+    Serial.printf("# hold %s\n", App::hold(x, y) ? "used" : "ignored");
+  } else if (sscanf(line, "m %d %d %d", &x, &y, &x2) == 3) {
+    Display::wake();
+    if (App::press(x, y)) App::slide(x2, y), App::release();
   } else if (sscanf(line, "g %d", &y) == 1) {
     Display::wake();
     App::drag(y);

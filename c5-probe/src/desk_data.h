@@ -22,7 +22,7 @@ static constexpr int NUM_LIGHTS = 3;
 static const LightDef LIGHTS[NUM_LIGHTS] = {
     {"light.ceiling_light", "Ceiling", "Ceiling"},
     {"light.office_floor_lamp_basic", "Floor lamp", "Floor"},
-    {"light.table_lamp", "Office lamp", "Lamp"},
+    {"light.table_lamp_2", "Table lamp 2", "Lamp 2"},
 };
 
 // ---------------------------------------------------------------- layout
@@ -95,12 +95,14 @@ inline bool parse(const char *json, LightState (&lights)[NUM_LIGHTS], Room &room
   JsonDocument doc;
   if (deserializeJson(doc, json) || !doc["lights"].is<JsonArray>()) return false;
   for (int i = 0; i < NUM_LIGHTS; i++) {
-    bool ok = false, on = false;
+    bool ok = false, on = false, offline = false;
     for (JsonObject l : doc["lights"].as<JsonArray>()) {
       if (strcmp(l["id"] | "", LIGHTS[i].id)) continue;
       ok = l["ok"] | false;
       on = l["on"] | false;
+      offline = l["offline"] | false;
     }
+    lights[i].offline = offline;
     lights[i].report(ok, on, now);
   }
   if (doc["room"].is<JsonObject>()) {

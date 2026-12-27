@@ -6,7 +6,7 @@ It listens only (plus the standard Zigbee beacon request); it never transmits at
 
 ## Using it
 
-It starts on **HOME**: network state, room temperature, clock and office light buttons (through LumaBoard,
+It starts on **HOME**: network state, room temperature, clock and office light buttons, held for brightness, colour and effects (through LumaBoard,
 `LUMABOARD_URL` in `secrets.h`), and a Bambu Lab printer's job with a page of its own. **Tools** opens the rest, and it returns to HOME after a minute untouched.
 
 The tabs, chosen by icon: along the bottom in portrait, down the right in landscape. Every page has
@@ -79,6 +79,7 @@ src/
   app.*               tabs, alert banner, page dispatch, frame loop
   printer_*.h, page_printer.cpp the 3D printer's panel and page
   desk.*, desk_data.h HOME's lights, temperature and network state (test/test_desk.cpp runs on a PC)
+  lamp_data.h         one lamp's brightness, white, colour and effects (test/test_lamp.cpp runs on a PC)
   pages.h, page_*.cpp the seven tabs (each a `Page` of callbacks)
 ../shared/wifi_diag   LINK / CHANNELS / SPEED pages, shared with the C6 clock
 docs/api/openapi.yaml     API description

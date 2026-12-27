@@ -27,5 +27,9 @@ bool unseenAlerts();
 /** Simulated input from the serial console (screen coordinates). */
 void tap(int x, int y);
 void drag(int dy);
+bool hold(int x, int y);
+bool press(int x, int y);
+void slide(int x, int y);
+void release();
 
 }  // namespace App

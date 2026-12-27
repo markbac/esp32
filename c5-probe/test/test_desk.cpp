@@ -48,10 +48,11 @@ int main() {
 
   LightState l[NUM_LIGHTS];
   Room r;
-  assert(parse("{\"configured\":true,\"lights\":[{\"id\":\"light.table_lamp\",\"on\":true,\"ok\":true},"
-               "{\"id\":\"light.ceiling_light\",\"on\":false,\"ok\":false},{\"id\":\"light.other\",\"on\":true,\"ok\":true}],"
+  assert(parse("{\"configured\":true,\"lights\":[{\"id\":\"light.table_lamp_2\",\"on\":true,\"ok\":true},"
+               "{\"id\":\"light.ceiling_light\",\"on\":false,\"ok\":false,\"offline\":true},{\"id\":\"light.other\",\"on\":true,\"ok\":true}],"
                "\"room\":{\"tempC\":17.8,\"rh\":58.1,\"ageS\":300}}", l, r, 1000));
   assert(!l[0].known && !l[1].known && l[2].known && l[2].on);
+  assert(l[0].offline && !l[1].offline && !l[2].offline);
   assert(r.hasTemp && r.hasRh && r.tempC > 17.7f && r.tempC < 17.9f);
   assert(!r.old(1000) && !r.old(1000 + 1500 * 1000u) && r.old(1000 + 1501 * 1000u));  // 30 minutes in all
 

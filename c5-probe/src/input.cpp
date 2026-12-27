@@ -12,6 +12,8 @@ namespace Input {
 
 static Handlers handlers = {};
 static bool down = false, dragging = false, swallow = false;
+static bool sliding = false, held = false;
+static constexpr uint32_t HOLD_MS = 500;
 static int downX, downY, lastY;
 static uint32_t downAt;
 
@@ -43,13 +45,28 @@ void poll() {
     downAt = millis();
     swallow = Display::dimmed();  // first touch on a dark screen just wakes it
     Display::wake();
+    held = false;
+    sliding = !swallow && handlers.press && handlers.press(x, y);
   } else if (now && down) {
     Display::wake();
+    if (sliding) {
+      if (handlers.slide) handlers.slide(x, y);
+      return;
+    }
     if (!dragging && abs(y - downY) > 8) dragging = true;
+    if (!dragging && !swallow && !held && millis() - downAt >= HOLD_MS) {
+      held = true;
+      if (abs(x - downX) <= 12 && handlers.hold && handlers.hold(downX, downY)) swallow = true;
+    }
     if (dragging && !swallow && handlers.drag) handlers.drag(y - lastY);
     lastY = y;
   } else if (!now && down) {
     down = false;
+    if (sliding) {
+      sliding = false;
+      if (handlers.release) handlers.release();
+      return;
+    }
     if (!dragging && !swallow && millis() - downAt < 800 && handlers.tap) handlers.tap(downX, downY);
   }
 }
