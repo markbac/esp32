@@ -5,13 +5,14 @@
 #include <stdio.h>
 
 #include "../src/desk_data.h"
+#include "../src/printer_data.h"
 using namespace Desk;
 
-static void layouts(int w, int h) {
-  Layout l = layout(w, h);
-  const Rect *all[] = {&l.light[0], &l.light[1], &l.light[2], &l.allOff, &l.alert, &l.tools};
-  const int want[] = {0, 1, 2, HIT_ALL_OFF, HIT_ALERT, HIT_TOOLS};
-  for (int i = 0; i < 6; i++) {
+static void layouts(int w, int h, Show show) {
+  Layout l = layout(w, h, show);
+  const Rect *all[] = {&l.light[0], &l.light[1], &l.light[2], &l.allOff, &l.alert, &l.tools, &l.printer};
+  const int want[] = {0, 1, 2, HIT_ALL_OFF, HIT_ALERT, HIT_TOOLS, HIT_PRINTER};
+  for (int i = 0; i < (show == Show::NoPrinter ? 6 : 7); i++) {
     const Rect &r = *all[i];
     assert(r.x >= 0 && r.y >= l.barH && r.x + r.w <= w && r.y + r.h <= h);
     assert(r.h >= 34 && r.w >= 60);  // big enough for a finger
@@ -24,8 +25,7 @@ static void layouts(int w, int h) {
 }
 
 int main() {
-  layouts(320, 240);
-  layouts(240, 320);
+  for (Show s : {Show::NoPrinter, Show::Button, Show::Panel}) layouts(320, 240, s), layouts(240, 320, s);
 
   LightState s;
   s.ask(true, 500);
@@ -81,5 +81,39 @@ int main() {
   assert(p.state(true) == Link::Online);
   p.add(-1, 20), p.add(-1, 20), p.add(-1, 20);
   assert(p.state(true) == Link::Online);  // the internet answers, so the router works
+  // The printer
+  const uint32_t T = 1798379000;
+  Printer pr;
+  assert(!pr.onHome(T));
+  assert(parsePrinter("{\"configured\":true,\"found\":false}", pr, 0) && !pr.onHome(T));
+  assert(parsePrinter("{\"configured\":true,\"found\":true,\"state\":\"printing\",\"attention\":false,"
+                      "\"name\":\"Caf\u00c3\u00a9 clip\",\"progress\":42,\"minsLeft\":78,\"doneAt\":1798383680,"
+                      "\"layer\":84,\"layers\":210,\"nozzle\":220,\"nozzleTarget\":220,\"bed\":55,\"bedTarget\":null,"
+                      "\"speed\":\"Standard\",\"trays\":[{\"type\":\"PLA\",\"color\":\"#D04040\",\"active\":true,\"empty\":false},"
+                      "{\"type\":\"\",\"color\":\"\",\"active\":false,\"empty\":true}],\"light\":{\"on\":true,\"ok\":true}}", pr, 1000));
+  assert(pr.onHome(T) && pr.onHome(0) && pr.active() && pr.progress == 42 && pr.layers == 210 && pr.bedTarget == -1);
+  assert(!strcmp(pr.name, "Caf clip") && pr.nTrays == 2 && pr.trays[0].r == 0xD0 && pr.trays[0].hasColour && !pr.trays[1].hasColour);
+  assert(pr.light.known && pr.light.on);
+  // Errors keep the last details.
+  assert(!parsePrinter("{\"configured\":true,\"error\":\"down\"}", pr, 0) && !parsePrinter("", pr, 0) && !parsePrinter("[]", pr, 0));
+  assert(pr.progress == 42);
+  // Finished: an hour on HOME, or until tapped; a new job shows again.
+  char done[160];
+  snprintf(done, sizeof done, "{\"configured\":true,\"found\":true,\"state\":\"finished\",\"doneAt\":%u}", T - 60);
+  assert(parsePrinter(done, pr, 0) && pr.onHome(T) && !pr.onHome(T + 3600) && !pr.onHome(0) && pr.progress == -1);
+  pr.dismissed = true;
+  assert(parsePrinter(done, pr, 0) && !pr.onHome(T));
+  assert(parsePrinter("{\"configured\":true,\"found\":true,\"state\":\"preparing\"}", pr, 0) && pr.onHome(T));
+  assert(parsePrinter(done, pr, 0) && pr.onHome(T));
+  // Anything new from the printer counts as off, not as a job.
+  assert(parsePrinter("{\"configured\":true,\"found\":true,\"state\":\"dancing\"}", pr, 0) && !pr.onHome(T));
+  // Not set up any more: gone.
+  assert(parsePrinter("{\"configured\":false}", pr, 0) && !pr.found);
+  char txt[24];
+  leftText(78, txt, sizeof txt), assert(!strcmp(txt, "1 h 18 left"));
+  leftText(125, txt, sizeof txt), assert(!strcmp(txt, "2 h 05 left"));
+  leftText(12, txt, sizeof txt), assert(!strcmp(txt, "12 min left"));
+  leftText(0, txt, sizeof txt), assert(!strcmp(txt, "Almost done"));
+  leftText(-1, txt, sizeof txt), assert(!*txt);
   puts("desk: all passed");
 }

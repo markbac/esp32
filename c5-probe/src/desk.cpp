@@ -1,6 +1,6 @@
 /**
  * @file desk.cpp
- * @brief The HOME page's network task.
+ * @brief The network task behind the HOME and printer pages.
  */
 #include "desk.h"
 
@@ -19,21 +19,26 @@
 
 namespace Desk {
 
-static constexpr uint32_t LIGHTS_MS = 3000, ROOM_MS = 30000, PING_MS = 5000, LOST_MS = 15000;
+static constexpr uint32_t LIGHTS_MS = 3000, ROOM_MS = 30000, PING_MS = 5000, LOST_MS = 15000,
+                          PRINTER_MS = 5000, PRINTER_LOST_MS = 30000;
+static constexpr int8_t WAKE = -1, PRINTER_LIGHT = NUM_LIGHTS;
 
 struct Cmd {
-  int8_t light;  // -1 = just wake up
+  int8_t light;  // a light's number, PRINTER_LIGHT, or WAKE
   bool on;
 };
 static SemaphoreHandle_t lock;
 static QueueHandle_t cmds;
-static volatile bool isOpen = false;
+static volatile Open isOpen = Open::No;
 // Guarded by lock.
 static LightState lights[NUM_LIGHTS];
 static Room room;
 static Pings pings;
 static uint32_t replyMs = 0;
 static bool replied = false;
+static Printer printer;
+static uint32_t printerMs = 0;
+static bool printerReplied = false;
 
 struct Lock {
   Lock() { xSemaphoreTake(lock, portMAX_DELAY); }
@@ -76,16 +81,18 @@ static bool sendLight(const Cmd &c) {
   HTTPClient http;
   http.setConnectTimeout(3000);
   http.setTimeout(6000);
-  if (!http.begin(LUMABOARD_URL "/api/lights/set")) return false;
+  const bool own = c.light == PRINTER_LIGHT;
+  if (!http.begin(own ? LUMABOARD_URL "/api/printer/light" : LUMABOARD_URL "/api/lights/set")) return false;
   http.addHeader("Content-Type", "application/json");
   char body[96];
-  snprintf(body, sizeof body, "{\"entity\":\"%s\",\"on\":%s}", LIGHTS[c.light].id, c.on ? "true" : "false");
+  if (own) snprintf(body, sizeof body, "{\"on\":%s}", c.on ? "true" : "false");
+  else snprintf(body, sizeof body, "{\"entity\":\"%s\",\"on\":%s}", LIGHTS[c.light].id, c.on ? "true" : "false");
   int code = http.POST(body);
   // A refusal by Home Assistant comes back as 200 with "ok": false.
   JsonDocument doc;
   bool ok = code == 200 && !deserializeJson(doc, http.getString()) && (doc["ok"] | false);
   http.end();
-  Serial.printf("# light %s %s: %s (%d)\n", LIGHTS[c.light].name, c.on ? "on" : "off", ok ? "done" : "refused", code);
+  Serial.printf("# light %s %s: %s (%d)\n", own ? "Printer" : LIGHTS[c.light].name, c.on ? "on" : "off", ok ? "done" : "refused", code);
   return ok;
 }
 
@@ -104,32 +111,50 @@ static bool readLights(bool withRoom) {
   return true;
 }
 
+static bool readPrinter() {
+  HTTPClient http;
+  http.setConnectTimeout(3000);
+  http.setTimeout(6000);
+  if (!http.begin(LUMABOARD_URL "/api/printer")) return false;
+  String body;
+  if (http.GET() == 200) body = http.getString();
+  http.end();
+  Lock l;
+  if (!parsePrinter(body.c_str(), printer, millis())) return false;
+  printerMs = millis();
+  printerReplied = true;
+  return true;
+}
+
 static void task(void *) {
   const bool haveBoard = LUMABOARD_URL[0] != 0;
-  uint32_t lightsAt = 0, roomAt = 0, pingAt = 0;
+  uint32_t lightsAt = 0, roomAt = 0, pingAt = 0, printerAt = 0;
   bool first = true, needRoom = true;
   for (;;) {
     Cmd c;
-    if (xQueueReceive(cmds, &c, isOpen ? pdMS_TO_TICKS(250) : portMAX_DELAY) == pdTRUE) {
+    if (xQueueReceive(cmds, &c, isOpen != Open::No ? pdMS_TO_TICKS(250) : portMAX_DELAY) == pdTRUE) {
       if (c.light >= 0) {
         if (!Net::connected() || !sendLight(c)) {
           Lock l;
-          lights[c.light].refused();
+          (c.light == PRINTER_LIGHT ? printer.light : lights[c.light]).refused();
         }
-        lightsAt = millis() - LIGHTS_MS;  // look again straight away
+        // Look again straight away.
+        if (c.light == PRINTER_LIGHT) printerAt = millis() - PRINTER_MS;
+        else lightsAt = millis() - LIGHTS_MS;
       } else {
         first = true;
       }
       if (uxQueueMessagesWaiting(cmds)) continue;
     }
-    if (!isOpen) continue;
+    const Open page = isOpen;
+    if (page == Open::No) continue;
     if (!Net::connected()) {
       Lock l;
       pings = Pings();
       continue;
     }
     uint32_t now = millis();
-    if (haveBoard && (first || now - lightsAt >= LIGHTS_MS)) {
+    if (haveBoard && page == Open::Home && (first || now - lightsAt >= LIGHTS_MS)) {
       bool withRoom = first || needRoom || now - roomAt >= ROOM_MS;
       if (withRoom) {
         needRoom = !readLights(true);  // after a failure, ask again with the next poll
@@ -139,7 +164,11 @@ static void task(void *) {
       }
       lightsAt = millis();
     }
-    if ((first || now - pingAt >= PING_MS) && !uxQueueMessagesWaiting(cmds)) {
+    if (haveBoard && (first || now - printerAt >= PRINTER_MS) && !uxQueueMessagesWaiting(cmds)) {
+      readPrinter();
+      printerAt = millis();
+    }
+    if (page == Open::Home && (first || now - pingAt >= PING_MS) && !uxQueueMessagesWaiting(cmds)) {
       int router = ping(WiFi.gatewayIP()), internet = ping(IPAddress(1, 1, 1, 1));
       Lock l;
       pings.add(router, internet);
@@ -158,10 +187,10 @@ void begin() {
     Serial.println("# desk: task FAILED to start");
 }
 
-void setOpen(bool open) {
-  isOpen = open;
-  if (!open) return;
-  Cmd c = {-1, false};
+void setOpen(Open page) {
+  isOpen = page;
+  if (page == Open::No) return;
+  Cmd c = {WAKE, false};
   xQueueSend(cmds, &c, 0);
 }
 
@@ -173,6 +202,9 @@ Snapshot get() {
   s.lost = !replied || millis() - replyMs > LOST_MS;
   s.net = pings.state(Net::connected());
   s.routerMs = pings.routerMs;
+  s.printer = printer;
+  s.printerAgeS = printerReplied ? (millis() - printerMs) / 1000 : 0;
+  s.printerLost = !printerReplied || millis() - printerMs > PRINTER_LOST_MS;
   return s;
 }
 
@@ -190,6 +222,24 @@ void allOff() {
   Lock l;
   for (int i = 0; i < NUM_LIGHTS; i++)
     if (usable(i) && lights[i].on) ask(i, false);
+}
+void tapPrinterLight() {
+  Lock l;
+  if (!printer.light.known || !printerReplied || millis() - printerMs > PRINTER_LOST_MS) return;
+  Cmd c = {PRINTER_LIGHT, !printer.light.on};
+  if (xQueueSend(cmds, &c, 0) == pdTRUE) printer.light.ask(c.on, millis());
+}
+void dismissPrint() {
+  Lock l;
+  if (!printer.active()) printer.dismissed = true;
+}
+bool printing() {
+  Lock l;
+  return printerReplied && printer.found && printer.active();
+}
+bool needsAttention() {
+  Lock l;
+  return printerReplied && printer.found && printer.attention;
 }
 
 }  // namespace Desk

@@ -1,7 +1,7 @@
 /**
  * @file page_home.cpp
  * @brief HOME: what the probe shows on the desk. Network, office temperature and
- *        clock along the top, office lights in the middle, latest alert and TOOLS below.
+ *        clock along the top, the 3D printer during a job, office lights in the middle, latest alert and TOOLS below.
  *
  * Fills the screen (no tab bar); TOOLS opens the other tabs. The app comes back
  * here by itself after a minute without a touch.
@@ -12,16 +12,17 @@
 #include "app.h"
 #include "desk.h"
 #include "pages.h"
+#include "printer_ui.h"
 #include "ui.h"
 
 using namespace Ui;
 
 namespace {
 
-constexpr uint16_t LIT = rgb(255, 176, 0), LIT_TEXT = rgb(32, 20, 0), OFF_TEXT = rgb(200, 200, 200);
+constexpr uint16_t LIT = PrinterUi::LIT, LIT_TEXT = PrinterUi::LIT_TEXT, OFF_TEXT = rgb(200, 200, 200);
 
-void enter() { Desk::setOpen(true); }
-void leave() { Desk::setOpen(false); }
+void enter() { Desk::setOpen(Desk::Open::Home); }
+void leave() { Desk::setOpen(Desk::Open::No); }
 
 void lightButton(const Desk::Rect &r, const char *name, const Desk::LightState &s, bool lost) {
   const bool ok = s.known && !lost, on = ok && s.on;
@@ -46,10 +47,17 @@ void roomText(const Desk::Room &room, int xr, int y) {
   textR(f, col, x - 8, y, t);
 }
 
+/** What the printer takes up on HOME just now. */
+Desk::Show show(const Desk::Printer &p) {
+  if (!p.found) return Desk::Show::NoPrinter;
+  return p.onHome(PrinterUi::unixNow()) ? Desk::Show::Panel : Desk::Show::Button;
+}
+
 void draw() {
   using namespace Desk;
-  const Layout l = layout(CW, CH);
   const Snapshot s = get();
+  const Show sh = show(s.printer);
+  const Layout l = layout(CW, CH, sh);
 
   char net[40];
   uint16_t dot = BAD;
@@ -77,13 +85,21 @@ void draw() {
   else roomText(s.room, CW - 8, 42);
   if (!landscape()) text(u8g2_font_helvR10_tr, GREY, 8, 42, "Office");
 
-  for (int i = 0; i < NUM_LIGHTS; i++) lightButton(l.light[i], LIGHTS[i].name, s.lights[i], s.lost);
+  for (int i = 0; i < NUM_LIGHTS; i++) lightButton(l.light[i], l.brief ? LIGHTS[i].brief : LIGHTS[i].name, s.lights[i], s.lost);
   bool anyOn = false;
   for (const auto &x : s.lights) anyOn |= !s.lost && x.known && x.on;
   const Desk::Rect &o = l.allOff;
   canvas->fillRoundRect(o.x, o.y, o.w, o.h, 7, anyOn ? PANEL : BLACK);
   canvas->drawRoundRect(o.x, o.y, o.w, o.h, 7, DARK);
   textC(u8g2_font_helvB12_tr, anyOn ? OFF_TEXT : MID, o.x + o.w / 2, o.y + o.h / 2 + 6, "All off");
+
+  if (sh == Show::Panel) PrinterUi::panel(l.printer, s);
+  if (sh == Show::Button) {
+    const Desk::Rect &b = l.printer;
+    const bool off = s.printerLost || s.printer.job == Job::Offline;
+    canvas->fillRoundRect(b.x, b.y, b.w, b.h, 6, off ? PANEL : SELECTED);
+    textC(u8g2_font_helvB10_tr, off ? MID : WHITE, b.x + b.w / 2, b.y + b.h / 2 + 5, "P1S");
+  }
 
   const Desk::Rect &a = l.alert;
   canvas->fillRoundRect(a.x, a.y, a.w, a.h, 6, PANEL);
@@ -101,11 +117,16 @@ void draw() {
 }
 
 void tap(int x, int y) {
-  int h = Desk::hit(Desk::layout(CW, CH), x, y);
+  const Desk::Show sh = show(Desk::get().printer);
+  int h = Desk::hit(Desk::layout(CW, CH, sh), x, y);
   if (h >= 0) Desk::tapLight(h);
   else if (h == Desk::HIT_ALL_OFF) Desk::allOff();
   else if (h == Desk::HIT_ALERT) App::open(Pages::alerts);
   else if (h == Desk::HIT_TOOLS) App::open(Pages::wifi);
+  else if (h == Desk::HIT_PRINTER) {
+    if (sh == Desk::Show::Panel) Desk::dismissPrint();  // seen; does nothing during a job
+    App::open(Pages::printer);
+  }
 }
 
 bool fullscreen() { return true; }

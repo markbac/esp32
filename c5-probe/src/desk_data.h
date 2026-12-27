@@ -9,17 +9,20 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "light_state.h"
+
 namespace Desk {
 
 struct LightDef {
   const char *id;  ///< must also be in LumaBoard's lights.entities
   const char *name;
+  const char *brief;  ///< for the narrow buttons beside a print
 };
 static constexpr int NUM_LIGHTS = 3;
 static const LightDef LIGHTS[NUM_LIGHTS] = {
-    {"light.ceiling_light", "Ceiling"},
-    {"light.office_floor_lamp_basic", "Floor lamp"},
-    {"light.table_lamp", "Office lamp"},
+    {"light.ceiling_light", "Ceiling", "Ceiling"},
+    {"light.office_floor_lamp_basic", "Floor lamp", "Floor"},
+    {"light.table_lamp", "Office lamp", "Lamp"},
 };
 
 // ---------------------------------------------------------------- layout
@@ -30,24 +33,35 @@ struct Rect {
 struct Layout {
   int barH;  ///< top bar: network, temperature, clock
   Rect light[NUM_LIGHTS], allOff, alert, tools;
+  Rect printer;  ///< the panel during a job, the P1S button otherwise; w = 0 without a printer
+  bool brief;    ///< narrow light buttons
 };
-enum : int { HIT_NONE = -1, HIT_ALL_OFF = -2, HIT_ALERT = -3, HIT_TOOLS = -4 };
+enum : int { HIT_NONE = -1, HIT_ALL_OFF = -2, HIT_ALERT = -3, HIT_TOOLS = -4, HIT_PRINTER = -5 };
+enum class Show : uint8_t { NoPrinter, Button, Panel };
 
-/** Landscape: a 2 x 2 grid of buttons. Portrait: the same four stacked. */
-inline Layout layout(int w, int h) {
-  const bool wide = w > h;
-  const int m = 6, gap = 6, foot = 36;
+/**
+ * Landscape: a 2 x 2 grid of buttons; portrait: the same four stacked. The printer's
+ * panel takes the top, leaving one row in landscape and 2 x 2 in portrait.
+ */
+inline Layout layout(int w, int h, Show show = Show::NoPrinter) {
+  const bool wide = w > h, panel = show == Show::Panel;
+  const int m = 6, gap = 6, foot = 36, panelH = 82;
   Layout l;
   l.barH = wide ? 30 : 50;
-  const int cols = wide ? 2 : 1, rows = wide ? 2 : 4;
-  const int top = l.barH, bottom = h - m - foot - gap;
+  l.brief = panel && wide;
+  const int cols = panel ? (wide ? 4 : 2) : (wide ? 2 : 1), rows = (NUM_LIGHTS + 1) / cols;
+  const int top = l.barH + (panel ? panelH + gap : 0), bottom = h - m - foot - gap;
   const int bw = (w - 2 * m - gap * (cols - 1)) / cols, bh = (bottom - top - gap * (rows - 1)) / rows;
   auto cell = [&](int i) { return Rect{m + i % cols * (bw + gap), top + i / cols * (bh + gap), bw, bh}; };
   for (int i = 0; i < NUM_LIGHTS; i++) l.light[i] = cell(i);
   l.allOff = cell(NUM_LIGHTS);
-  const int tw = 84;
-  l.alert = {m, h - m - foot, w - 2 * m - gap - tw, foot};
-  l.tools = {w - m - tw, h - m - foot, tw, foot};
+  const int fy = h - m - foot, bothW = 62, tw = show == Show::Button ? bothW : 84;
+  l.tools = {w - m - tw, fy, tw, foot};
+  l.printer = {0, 0, 0, 0};
+  if (panel) l.printer = {m, l.barH, w - 2 * m, panelH};
+  if (show == Show::Button) l.printer = {l.tools.x - gap - bothW, fy, bothW, foot};
+  const int alertEnd = show == Show::Button ? l.printer.x : l.tools.x;
+  l.alert = {m, fy, alertEnd - gap - m, foot};
   return l;
 }
 
@@ -56,36 +70,15 @@ inline int hit(const Layout &l, int x, int y) {
   for (int i = 0; i < NUM_LIGHTS; i++)
     if (l.light[i].has(x, y)) return i;
   if (l.allOff.has(x, y)) return HIT_ALL_OFF;
+  if (l.printer.has(x, y)) return HIT_PRINTER;
   if (l.alert.has(x, y)) return HIT_ALERT;
   if (l.tools.has(x, y)) return HIT_TOOLS;
   return HIT_NONE;
 }
 
-// ---------------------------------------------------------------- lights
-/**
- * A tap shows at once. The light's real state takes a moment to come round, so
- * a different one is ignored for a few seconds after a change; then it wins.
- */
-struct LightState {
-  static constexpr uint32_t SETTLE_MS = 10000;
-  bool known = false, on = false, waiting = false;
-  uint32_t askedMs = 0;
-  void ask(bool want, uint32_t now) {
-    on = want;
-    waiting = true;
-    askedMs = now;
-  }
-  void report(bool ok, bool isOn, uint32_t now) {
-    known = ok;
-    if (ok && waiting && isOn != on && now - askedMs < SETTLE_MS) return;
-    waiting = false;
-    if (ok) on = isOn;
-  }
-  void refused() {
-    if (waiting) on = !on;
-    waiting = false;
-  }
-};
+/** The printer page's two buttons along the bottom. */
+inline Rect printerLightButton(int w, int h) { return {6, h - 42, (w - 18) / 2, 36}; }
+inline Rect printerHomeButton(int w, int h) { return {12 + (w - 18) / 2, h - 42, (w - 18) / 2, 36}; }
 
 // ---------------------------------------------------------------- room
 struct Room {

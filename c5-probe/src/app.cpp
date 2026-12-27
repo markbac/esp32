@@ -5,6 +5,7 @@
 #include "app.h"
 
 #include "air_monitor.h"
+#include "desk.h"
 #include "display.h"
 #include "input.h"
 #include "keyboard.h"
@@ -47,8 +48,9 @@ static Rect tabRect(int i, int n) {
   return {i * tw, SH - TAB_H, i == n - 1 ? SW - i * tw : tw, TAB_H};
 }
 
-/** HOME fills the screen but still shows banners; the keyboard doesn't. */
-static bool bannerAllowed() { return !isFullscreen() || page == &Pages::home; }
+/** HOME and the printer fill the screen but still show banners; the keyboard doesn't. */
+static bool onDesk() { return page == &Pages::home || page == &Pages::printer; }
+static bool bannerAllowed() { return !isFullscreen() || onDesk(); }
 
 const Page &current() { return *page; }
 bool unseenAlerts() { return AirMonitor::alertSerial() != seenAlerts; }
@@ -99,8 +101,8 @@ static void drawBanner() {
   if (s != bannerSerial) {  // new alert: show it unless the alerts page is open
     bannerSerial = s;
     bool danger = AirMonitor::alert(0).sev == AirMonitor::DANGER;
-    // HOME has its own line for alerts, so only serious ones pop up over it.
-    if (page != &Pages::alerts && (page != &Pages::home || danger)) bannerUntil = millis() + 10000;
+    // Only serious ones pop up over HOME (it has its own line for alerts) and the printer.
+    if (page != &Pages::alerts && (!onDesk() || danger)) bannerUntil = millis() + 10000;
     if (danger) Display::wake();
   }
   if (millis() > bannerUntil || !bannerAllowed()) return;
@@ -184,9 +186,15 @@ void poll() {
   }
   wasPairing = pairing;
 
+  // The printer stopped for a fault: light up a dimmed screen, once.
+  static bool wasAttention = false;
+  bool attention = Desk::needsAttention();
+  if (attention && !wasAttention) Display::wake();
+  wasAttention = attention;
+
   // Left alone: back to HOME, unless something is running or being typed.
   if (Input::touching() || pairing || Keyboard::active() || AirMonitor::hopping() || ZigbeeScan::running() ||
-      ZigbeeScan::sniffing())
+      ZigbeeScan::sniffing() || (page == &Pages::printer && Desk::printing()))
     lastInput = millis();
   if (page != &Pages::home && millis() - lastInput > (d.speedTest ? HOME_AFTER_TEST_MS : HOME_AFTER_MS)) open(Pages::home);
   if (page == &Pages::alerts) seenAlerts = AirMonitor::alertSerial();

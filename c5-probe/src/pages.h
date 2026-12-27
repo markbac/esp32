@@ -37,7 +37,7 @@ struct Page {
 };
 
 namespace Pages {
-extern const Page home, wifi, devices, zigbee, bluetooth, alerts, setup;
+extern const Page home, printer, wifi, devices, zigbee, bluetooth, alerts, setup;
 
 /** Open a specific view (used by the app for banners and pairing). */
 void showAlerts();

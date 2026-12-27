@@ -15,6 +15,7 @@ A detail view has a BACK button instead of the views. Tapping the open tab again
 mindmap
   root((Probe))
     HOME
+      Printer page
     WI-FI
       LINK
       NETWORKS
@@ -62,6 +63,19 @@ A dot on a tab means something is happening there:
 | Bottom | The latest alert you have not seen (tap it for ALERTS), and Tools |
 
 Lights and temperature come from [LumaBoard](https://markbac.github.io/lumaboard/): set `LUMABOARD_URL` in `include/secrets.h`, and list the lights in LumaBoard's `lights.entities` and the thermometer in `lights.room`. Which lights have a button is in `src/desk_data.h`. HOME only uses the network while it is open.
+
+### The 3D printer
+
+With a Bambu Lab printer in Home Assistant (through the [Bambu Lab integration](https://github.com/greghesp/ha-bambulab)) and LumaBoard's `printer.enabled` on, HOME also shows the printer:
+
+- **During a job**, a panel with its name, percentage, time left, finish time and layer. The light buttons shrink to make room.
+- **After a job**, when it finished, until you tap the panel or an hour passes.
+- **When something is wrong**, a red panel saying what, and the screen lights up if it was dimmed.
+- **Otherwise**, a **P1S** button beside Tools, grey when the printer is off.
+
+Tap the panel or the button for the printer page: temperatures, speed, filaments (a blue ring marks the one in use) and a button for the printer's light. The page stays open during a job. Details turn grey with "No news for ... min" when they stop coming in.
+
+Pausing and stopping are not offered: the printer refuses them from other software while it is signed in to Bambu's cloud. Use Bambu Handy or the printer.
 
 ## WI-FI
 
