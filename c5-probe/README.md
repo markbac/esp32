@@ -63,7 +63,8 @@ src/
   main.cpp            start-up order and the loop
   board.*             LCD, touch, IO expander, IMU, climate, battery
   settings.*          NVS-backed settings (Wi-Fi network, mode, Bluetooth, screen)
-  net.*               the probe's Wi-Fi station: join, watchdog, status
+  net.*               the probe's Wi-Fi station: join, watchdogs, status
+  link_watch.h        notices Wi-Fi that is joined but carries nothing (test/test_link.cpp runs on a PC)
   sensors.*           motion / climate / battery sampling
   display.*           frame buffer, orientation, backlight, screen dump
   input.*             touch -> tap / drag in screen coordinates

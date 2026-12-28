@@ -91,6 +91,7 @@ stateDiagram-v2
   Joining --> Joining : not found (201)\nor wrong password (15, 204)
   Joined --> Joining : disconnected
   Joining --> Rejoin : down for 30 s
+  Joined --> Rejoin : router silent for 40 s
   Rejoin --> Joining : disconnect and begin again
   Joined --> Hopping : HOP ALL CHANNELS
   Hopping --> Joining : stopped, or 3 min

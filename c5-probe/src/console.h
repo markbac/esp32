@@ -4,7 +4,8 @@
  *
  * | Command            | Effect                                                  |
  * |--------------------|---------------------------------------------------------|
- * | `i`                | status line: Wi-Fi, IP, RSSI, rotation, memory          |
+ * | `i`                | status line: Wi-Fi, IP, RSSI, rotation, memory, rejoins |
+ * | `stuck`            | test: act as if the router went silent, until a rejoin  |
  * | `a`                | accelerometer reading                                   |
  * | `s`                | Wi-Fi scan now                                          |
  * | `z`                | Zigbee channel scan now                                 |

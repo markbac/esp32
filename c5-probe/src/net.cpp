@@ -1,13 +1,15 @@
 /**
  * @file net.cpp
- * @brief Station management: join, watchdog, rejoin after hopping.
+ * @brief Station management: join, watchdogs, rejoin after hopping.
  */
 #include "net.h"
 
 #include <WiFi.h>
 #include <esp_wifi.h>
+#include <ping/ping_sock.h>
 
 #include "air_monitor.h"
+#include "link_watch.h"
 #include "settings.h"
 #include "wifi_scan.h"
 #include "zigbee_scan.h"
@@ -18,10 +20,67 @@ static int reason = 0;
 static uint32_t downSince = 0;
 static bool wasHopping = false;
 
+// Pings the router for as long as we're joined, to notice a radio that has
+// stopped sending while still "connected" (see link_watch.h).
+static constexpr uint32_t PING_EVERY_MS = 5000;
+static LinkWatch watch;
+static esp_ping_handle_t pinger = nullptr;
+static volatile bool answered = false;
+static bool pretend = false;
+static uint32_t rejoinCount = 0;
+
 static void startJoin() {
   const auto &c = Settings::get();
   if (!c.ssid[0]) return;
   WiFi.begin(c.ssid, c.password[0] ? c.password : nullptr);
+}
+
+static void startPings() {
+  IPAddress gw = WiFi.gatewayIP();
+  if (gw == IPAddress(0, 0, 0, 0)) return;
+  esp_ping_config_t cfg = ESP_PING_DEFAULT_CONFIG();
+  IP_ADDR4(&cfg.target_addr, gw[0], gw[1], gw[2], gw[3]);
+  cfg.count = ESP_PING_COUNT_INFINITE;
+  cfg.interval_ms = PING_EVERY_MS;
+  esp_ping_callbacks_t cbs = {};
+  cbs.on_ping_success = [](esp_ping_handle_t, void *) { answered = true; };
+  if (esp_ping_new_session(&cfg, &cbs, &pinger) != ESP_OK) {
+    pinger = nullptr;
+    return;
+  }
+  esp_ping_start(pinger);
+}
+
+static void stopPings() {
+  if (!pinger) return;
+  esp_ping_stop(pinger);
+  esp_ping_delete_session(pinger);
+  pinger = nullptr;
+}
+
+/** Leave and rejoin if nothing has come back from the router for a while. */
+static void checkLink(uint32_t now) {
+  bool up = WiFi.status() == WL_CONNECTED && !AirMonitor::hopping();
+  static uint32_t triedAt = 0;
+  if (!up) stopPings();
+  else if (!pinger && now - triedAt > 1000) {
+    triedAt = now;
+    startPings();
+  }
+  if (answered) {
+    answered = false;
+    if (up && !pretend) watch.heard(now);
+  }
+  // No pings running means no evidence either way.
+  if (!watch.stuck(now, !up || !pinger || WifiScan::scanning() || ZigbeeScan::running())) return;
+  rejoinCount++;
+  pretend = false;
+  Serial.printf("# wifi: joined but the router is silent, rejoining (%lu since start)\n", (unsigned long)rejoinCount);
+  stopPings();
+  WiFi.disconnect();
+  delay(100);
+  startJoin();
+  downSince = now;
 }
 
 void begin() {
@@ -52,6 +111,7 @@ void poll() {
   bool hop = AirMonitor::hopping();
   if (wasHopping && !hop) startJoin();  // channel hopping left the network
   wasHopping = hop;
+  checkLink(now);
   if (WiFi.status() == WL_CONNECTED || hop) {
     downSince = 0;
     return;
@@ -99,5 +159,7 @@ void statusText(char *out, size_t n) {
 }
 
 int lastReason() { return reason; }
+uint32_t rejoins() { return rejoinCount; }
+void pretendStuck() { pretend = true; }
 
 }  // namespace Net

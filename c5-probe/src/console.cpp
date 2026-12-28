@@ -21,10 +21,13 @@ namespace Console {
 static void run(char *line) {
   int x, y, x2;
   if (!strcmp(line, "i")) {
-    Serial.printf("# status: wifi %d, ip %s, ch %d, rssi %d, mode %s, rotation %d, uptime %lu s, heap %u (min %u), psram %u\n",
+    Serial.printf("# status: wifi %d, ip %s, ch %d, rssi %d, mode %s, rotation %d, uptime %lu s, heap %u (min %u), psram %u, rejoins %lu\n",
                   WiFi.status(), WiFi.localIP().toString().c_str(), Net::channel(), WiFi.RSSI(),
                   Settings::modeName(Settings::get().mode), Ui::rotation, millis() / 1000, ESP.getFreeHeap(),
-                  ESP.getMinFreeHeap(), ESP.getFreePsram());
+                  ESP.getMinFreeHeap(), ESP.getFreePsram(), (unsigned long)Net::rejoins());
+  } else if (!strcmp(line, "stuck")) {
+    Net::pretendStuck();
+    Serial.println("# ignoring router replies until the next rejoin");
   } else if (!strcmp(line, "a")) {
     Serial.printf("# accel %.2f %.2f %.2f, rotation %d\n", Probe::env.ax, Probe::env.ay, Probe::env.az, Ui::rotation);
   } else if (!strcmp(line, "s")) {

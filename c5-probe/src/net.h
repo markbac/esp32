@@ -14,7 +14,7 @@ namespace Net {
 /** Start Wi-Fi (station, both bands, no power saving) and join the saved network. */
 void begin();
 
-/** Call from loop(): reconnect watchdog and rejoin after hopping. */
+/** Call from loop(): reconnect watchdogs and rejoin after hopping. */
 void poll();
 
 /** Save a new network and join it now. */
@@ -35,5 +35,11 @@ void statusText(char *out, size_t n);
 
 /** Last disconnect reason (ESP-IDF wifi_err_reason_t), 0 if none. */
 int lastReason();
+
+/** How often the radio stopped sending while "connected" and had to rejoin, since start. */
+uint32_t rejoins();
+
+/** Test aid: ignore the router's replies until the next rejoin. */
+void pretendStuck();
 
 }  // namespace Net
