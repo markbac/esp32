@@ -4,7 +4,10 @@
  */
 #include "update.h"
 
+#include <Preferences.h>
 #include <Update.h>
+#include <WiFi.h>
+#include <esp_random.h>
 #include <esp_ota_ops.h>
 
 #include "log.h"
@@ -19,7 +22,7 @@ constexpr size_t MARK_LEN = sizeof(MARK) - 1;
 constexpr uint32_t KEEP_AFTER_MS = 30000, GIVE_UP_MS = 120000;
 
 WebServer *srv = nullptr;
-const char *pass = "";
+String key;  ///< 32 hex digits; empty if it couldn't be saved, which turns updates off.
 void (*started)() = nullptr;
 bool allowed = false, marked = false, done = false;
 const char *problem = "";
@@ -28,7 +31,23 @@ size_t tailLen = 0;
 bool trial = false, checked = false;
 uint32_t wifiSince = 0, offSince = 0;
 
-bool permitted() { return *pass && srv->header("X-Update") == "1" && srv->authenticate("panel", pass); }
+bool permitted() { return key.length() && srv->header("X-Update") == "1" && srv->authenticate("panel", key.c_str()); }
+
+/** @brief The saved key, or a new one on the first start. */
+void loadKey() {
+  Preferences p;
+  if (!p.begin("panel", false)) return;
+  key = p.getString("key", "");
+  if (key.length() != 32) {
+    uint8_t raw[16];
+    esp_fill_random(raw, sizeof(raw));
+    char hex[33];
+    for (size_t i = 0; i < sizeof(raw); ++i) snprintf(hex + 2 * i, 3, "%02x", raw[i]);
+    key = p.putString("key", hex) == 32 ? hex : "";
+    Log::println(key.length() ? "[update] made a new update key" : "[update] couldn't save an update key");
+  }
+  p.end();
+}
 
 bool contains(const uint8_t *data, size_t len) { return memmem(data, len, MARK, MARK_LEN) != nullptr; }
 
@@ -81,7 +100,7 @@ void receive() {
 }
 
 void finish() {
-  if (!*pass) return srv->send(503, "text/plain", "Updates are off: this firmware was built without OTA_PASSWORD.\n");
+  if (!key.length()) return srv->send(503, "text/plain", "Updates are off: the panel couldn't save its key.\n");
   if (!permitted()) return srv->requestAuthentication(DIGEST_AUTH, "panel");
   if (!done) {
     Log::printf("[update] refused: %s\n", *problem ? problem : "no file");
@@ -101,11 +120,33 @@ void finish() {
 
 namespace Update7 {
 
-void registerRoutes(WebServer &server, const char *password, void (*onStart)()) {
+void registerRoutes(WebServer &server, void (*onStart)()) {
   srv = &server;
-  pass = password;
+  loadKey();
   started = onStart;
   server.on("/update", HTTP_POST, finish, receive);
+}
+
+String id() {
+  String mac = WiFi.macAddress();
+  mac.replace(":", "");
+  mac.toLowerCase();
+  return mac;
+}
+
+void pollPairing() {
+  static char line[8];
+  static size_t n = 0;
+  while (Serial.available()) {
+    const char c = Serial.read();
+    if (c != '\n') {
+      if (n < sizeof(line)) line[n++] = c;  // A full buffer can't match, so long lines are ignored.
+      continue;
+    }
+    // Straight to USB, not Log: the log is also shown on the web page and kept on the SD card.
+    if (n == 4 && !memcmp(line, "pair", 4)) Serial.printf("\npair %s %s\n", id().c_str(), key.c_str());
+    n = 0;
+  }
 }
 
 void poll(bool wifi) {

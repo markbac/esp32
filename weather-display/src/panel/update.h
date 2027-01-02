@@ -1,8 +1,12 @@
 /**
  * @file    update.h
- * @brief   Firmware updates over Wi-Fi: POST /update, with a password.
+ * @brief   Firmware updates over Wi-Fi: POST /update, with a key only this panel has.
  *
- * @details New firmware runs on trial. It is kept after 30 s of Wi-Fi; if it
+ * @details The panel makes a random key on its first start and keeps it in its
+ *          settings memory (NVS). scripts/update_panel.py collects it over USB,
+ *          so nothing secret is built into the firmware or typed by anyone.
+ *
+ *          New firmware runs on trial. It is kept after 30 s of Wi-Fi; if it
  *          crashes, or has no Wi-Fi for 2 minutes, the old version comes back.
  */
 #pragma once
@@ -11,8 +15,14 @@
 
 namespace Update7 {
 
-/** @brief Add /update. An empty @p password turns updates off. */
-void registerRoutes(WebServer &server, const char *password, void (*onStart)());
+/** @brief Load or make the key, then add /update. Call after Wi-Fi has started (better random numbers). */
+void registerRoutes(WebServer &server, void (*onStart)());
+
+/** @brief Answer "pair" on USB serial with this panel's id and key. Call from loop(). */
+void pollPairing();
+
+/** @brief This panel's id: its Wi-Fi address without colons. */
+String id();
 
 /** @brief Keep or undo firmware on trial. Call once a second. */
 void poll(bool wifi);

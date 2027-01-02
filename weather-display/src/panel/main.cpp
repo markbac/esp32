@@ -27,9 +27,6 @@
 #ifndef PANEL_SERVER
 #define PANEL_SERVER "http://your-server:8107"
 #endif
-#ifndef OTA_PASSWORD
-#define OTA_PASSWORD ""
-#endif
 
 using namespace UiDraw;
 
@@ -193,6 +190,7 @@ void showUpdating() {
 void sendStatus() {
   const Remote::Stats s = Remote::stats();
   JsonDocument d;
+  d["id"] = Update7::id();
   d["built"] = __DATE__ " " __TIME__;
   d["firmware"] = Update7::state();
   d["sizeKB"] = ESP.getSketchSize() / 1024;
@@ -248,7 +246,7 @@ void setup() {
   NetTest::registerRoutes(server);
   WifiScan::registerRoutes(server);
   AirSurvey::registerRoutes(server);
-  Update7::registerRoutes(server, OTA_PASSWORD, showUpdating);
+  Update7::registerRoutes(server, showUpdating);
   server.begin();
   if (MDNS.begin(HOSTNAME)) MDNS.addService("http", "tcp", 80);
   if (!Remote::begin(PANEL_SERVER)) Log::println("[setup] no memory for pictures");
@@ -256,6 +254,7 @@ void setup() {
 
 void loop() {
   server.handleClient();
+  Update7::pollPairing();
   if (due(lastTouch, CP_TOUCH_POLL_MS)) touch();
   if (Remote::networkAsked()) openNetwork(true);
   const bool online = Remote::online();

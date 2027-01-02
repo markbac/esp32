@@ -22,4 +22,3 @@
 // #define HA_TOKEN "paste-your-long-lived-access-token-here"
 // CrowPanel as a picture panel (crowpanel_thin) only:
 // #define PANEL_SERVER "http://your-server:8107"   // LumaBoard's picture service (panel/panel.py)
-// #define OTA_PASSWORD "choose-a-long-password"    // Updates over Wi-Fi are off without it

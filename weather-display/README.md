@@ -46,9 +46,10 @@ On Windows, `scripts/flash.ps1` handles the Feather switching to a new COM port 
 
 `crowpanel_thin` turns the CrowPanel into a screen for [LumaBoard](https://github.com/markbac/lumaboard): the server draws 800 x 480 pages and the panel shows the pictures and sends taps back. The Wi-Fi tests, SD card logs, sleep mode and a clock for when the server is away stay on the panel. The firmware fills 74% of a 1.9 MB slot, so there is room for two and it can be **updated over Wi-Fi**.
 
-1. Set `PANEL_SERVER` and `OTA_PASSWORD` in `include/secrets.h`.
+1. Set `PANEL_SERVER` in `include/secrets.h`.
 2. First time, over USB: `pio run -e crowpanel_thin -t upload`. This changes the flash layout and **erases the history log** (download the CSV from `http://weather7.local` first). Settings and the SD card are kept.
-3. Afterwards, over Wi-Fi: `pio run -e crowpanel_thin`, then `python scripts/update_panel.py`. New firmware is kept after 30 seconds of Wi-Fi; if it crashes or can't connect, the panel goes back to the old one.
+3. Still on USB: `python scripts/update_panel.py --pair`. The panel makes its own random update key on first start; this collects it into `~/.crowpanel.json`, so there is no password to choose or build in. Anyone with the panel on a USB cable can read the key. Erasing the whole flash makes a new one.
+4. Afterwards, over Wi-Fi: `pio run -e crowpanel_thin`, then `python scripts/update_panel.py`. New firmware is kept after 30 seconds of Wi-Fi; if it crashes or can't connect, the panel goes back to the old one.
 
 `http://weather7.local/api/panel.json` shows sizes, timings and failures. To go back to the full weather station, flash `crowpanel_7` over USB. Not in the trial yet: the web settings page and night dimming.
 
