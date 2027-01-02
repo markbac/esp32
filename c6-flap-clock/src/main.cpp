@@ -759,13 +759,13 @@ static void message(const char *title, const char *big, const char *small) {
 }
 
 static const FleetConfig fleet = {
-    nullptr, nullptr, "C6 clock", ESPFLEET_MARKER("c6-flap-clock", "1.0.0"),
+    nullptr, nullptr, "C6 clock", ESPFLEET_MARKER("c6-flap-clock", "1.1.0"),
     [](int percent) { message("UPDATING", (String(percent) + "%").c_str(), "Leave it plugged in"); },
     [](const char *title, const char *text) {
       message(title, "", text);
       delay(2500);  // long enough to read
     },
-    [](const char *code) { strlcpy(joinCode, code ? code : "", sizeof joinCode); }};
+    [](const char *code) { strlcpy(joinCode, code ? code : "", sizeof joinCode); }, "flap-clock"};
 
 static void fleetSettings() {
   fleet_int({.key = "back", .title = "Back to the clock after", .unit = "s", .group = "Screen", .help = "How long the other pages stay without a touch."}, &backAfterS, 10, 600, 10);
