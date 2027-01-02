@@ -104,7 +104,7 @@ Read | Wi-Fi, devices, alerts, Bluetooth and Zigbee as JSON | navy
 ```
 
 ```terminal title="REST JSON, described in OpenAPI 3.1"
-$ curl c5-df2a68.local/api/info
+$ curl c5-display.local/api/info
 {"chip":"ESP32-C5","mode":"Both",
  "wifi":{"ssid":"MH-Pvt","channel":100,"rssi":-63}}
 ```

@@ -1,9 +1,9 @@
 #include "probe.h"
 
 #include <ArduinoJson.h>
+#include <EspFleet.h>
 #include <ESPmDNS.h>
 #include <Preferences.h>
-#include <WebServer.h>
 #include <WiFi.h>
 #include <WiFiUdp.h>
 #include <esp_wifi.h>
@@ -21,7 +21,10 @@ namespace Probe {
 
 Env env;
 
-static WebServer server(80);
+// The request being answered. The EspFleet library has the web server, and asks from loop().
+static const FleetRequest *request;
+static String *reply;
+static int replyCode;
 static WiFiUDP udp;
 static Preferences prefs;
 static char probeId[16];
@@ -77,9 +80,8 @@ static void stamp(JsonDocument &doc) {
 }
 
 static void send(int status, JsonDocument &doc) {
-  String s;
-  serializeJson(doc, s);
-  server.send(status, "application/json", s);
+  serializeJson(doc, *reply);
+  replyCode = status;
 }
 
 static void error(int status, const char *msg) {
@@ -91,17 +93,27 @@ static void error(int status, const char *msg) {
 static bool authorised() {
   requests++;
   if (!adopted()) return true;
-  String h = server.header("Authorization");
-  if (h == String("Bearer ") + token) return true;
+  if (!strncmp(request->auth, "Bearer ", 7) && !strcmp(request->auth + 7, token)) return true;
   error(401, "token required");
   return false;
 }
 
-// JSON body (Content-Type: application/json); form or query fields also work.
+// JSON body. An empty one is the same as {}.
 static bool body(JsonDocument &doc) {
-  if (server.hasArg("plain")) return !deserializeJson(doc, server.arg("plain"));
-  for (int i = 0; i < server.args(); i++) doc[server.argName(i)] = server.arg(i);
-  return true;
+  if (!*request->body) return true;
+  return !strncmp(request->type, "application/json", 16) && !deserializeJson(doc, request->body);
+}
+
+// A value from the ?query, which never needs decoding here.
+static String query(const char *name) {
+  const char *p = strchr(request->path, '?');
+  size_t n = strlen(name);
+  while (p) {
+    p++;
+    if (!strncmp(p, name, n) && p[n] == '=') return String(p + n + 1).substring(0, strcspn(p + n + 1, "&"));
+    p = strchr(p, '&');
+  }
+  return "";
 }
 
 // ------------------------------------------------------------------ handlers
@@ -190,7 +202,7 @@ static void handlePlacement() {
 
 static void handleWifi() {
   if (!authorised()) return;
-  String band = server.arg("band");
+  String band = query("band");
   JsonDocument doc;
   stamp(doc);
   doc["band"] = band.length() ? band : "all";
@@ -496,6 +508,28 @@ static void handleZbSniff() {
   send(202, doc);
 }
 
+struct Route {
+  bool get;
+  const char *path;
+  void (*handle)();
+  const char *does;
+};
+static const Route ROUTES[] = {
+    {true, "/api/info", handleInfo, "What the probe is, and its Wi-Fi link"},
+    {false, "/api/adopt", handleAdopt, "MeshLens: show a code on the screen"},
+    {false, "/api/adopt/confirm", handleAdoptConfirm, "MeshLens: swap the code for a token"},
+    {false, "/api/placement", handlePlacement, "Say which room it is in"},
+    {true, "/api/wifi.json", handleWifi, "Wi-Fi networks heard"},
+    {true, "/api/zigbee.json", handleZigbee, "Zigbee and Thread channels"},
+    {false, "/api/zigbee", handleZigbeeStart, "Scan the Zigbee channels"},
+    {true, "/api/env", handleEnv, "Temperature, humidity and movement"},
+    {true, "/api/air.json", handleAir, "Devices heard on Wi-Fi"},
+    {true, "/api/alerts.json", handleAlerts, "Alerts"},
+    {true, "/api/ble.json", handleBle, "Bluetooth devices heard"},
+    {true, "/api/zigbee/devices.json", handleZbNodes, "Zigbee devices heard"},
+    {false, "/api/zigbee/sniff", handleZbSniff, "Listen on one Zigbee channel"},
+};
+
 // ------------------------------------------------------------------ discovery
 static void beacon() {
   if (WiFi.status() != WL_CONNECTED) return;
@@ -519,7 +553,7 @@ static void beacon() {
 }
 
 static void startMdns() {
-  if (!MDNS.begin(probeId)) return;
+  if (!MDNS.begin(WiFi.getHostname())) return;
   MDNS.addService("hndprobe", "tcp", 80);
   MDNS.addServiceTxt("hndprobe", "tcp", "id", (const char *)probeId);
   MDNS.addServiceTxt("hndprobe", "tcp", "chip", "ESP32-C5");
@@ -528,7 +562,7 @@ static void startMdns() {
   MDNS.addServiceTxt("hndprobe", "tcp", "adopted", adopted() ? "1" : "0");
   MDNS.addService("http", "tcp", 80);
   mdnsUp = true;
-  Serial.printf("# mdns: %s.local, _hndprobe._tcp\n", probeId);
+  Serial.printf("# mdns: %s.local, _hndprobe._tcp\n", WiFi.getHostname());
 }
 
 void begin() {
@@ -540,29 +574,36 @@ void begin() {
   prefs.getString("room", roomName, sizeof roomName);
   prefs.getString("spot", spotName, sizeof spotName);
 
-  const char *hdrs[] = {"Authorization"};
-  server.collectHeaders(hdrs, 1);
-  server.on("/api/info", HTTP_GET, handleInfo);
-  server.on("/api/adopt", HTTP_POST, handleAdopt);
-  server.on("/api/adopt/confirm", HTTP_POST, handleAdoptConfirm);
-  server.on("/api/placement", HTTP_POST, handlePlacement);
-  server.on("/api/wifi.json", HTTP_GET, handleWifi);
-  server.on("/api/zigbee.json", HTTP_GET, handleZigbee);
-  server.on("/api/zigbee", HTTP_POST, handleZigbeeStart);
-  server.on("/api/env", HTTP_GET, handleEnv);
-  server.on("/api/air.json", HTTP_GET, handleAir);
-  server.on("/api/alerts.json", HTTP_GET, handleAlerts);
-  server.on("/api/ble.json", HTTP_GET, handleBle);
-  server.on("/api/zigbee/devices.json", HTTP_GET, handleZbNodes);
-  server.on("/api/zigbee/sniff", HTTP_POST, handleZbSniff);
-  server.onNotFound([] { error(404, "not found"); });
-  server.begin();
+  fleet_paths([](JsonObject paths) {
+    for (const Route &t : ROUTES) {
+      JsonObject o = paths[t.path][t.get ? "get" : "post"].to<JsonObject>();
+      o["summary"] = t.does;
+      o["responses"]["200"]["description"] = "JSON";
+    }
+  });
+}
+
+int answer(const FleetRequest &r, String &out, const char *&) {
+  size_t n = strcspn(r.path, "?");
+  bool known = false;
+  for (const Route &t : ROUTES) {
+    if (strlen(t.path) != n || strncmp(t.path, r.path, n)) continue;
+    known = true;
+    if (strcmp(r.method, t.get ? "GET" : "POST")) continue;
+    request = &r;
+    reply = &out;
+    replyCode = 500;
+    t.handle();
+    return replyCode;
+  }
+  if (!known) return 404;
+  out = "{\"error\":\"method not allowed\"}";
+  return 405;
 }
 
 void poll() {
   bool up = WiFi.status() == WL_CONNECTED;
   if (up && !mdnsUp) startMdns();
-  server.handleClient();
   if (code[0] && millis() - codeAt > CODE_MS) code[0] = 0;
   if (up && (lastBeacon == 0 || millis() - lastBeacon > 30000)) {
     lastBeacon = millis();

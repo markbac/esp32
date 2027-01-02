@@ -33,7 +33,7 @@ struct Config {
   Rotation rotation;       ///< screen orientation
 };
 
-/** Load from NVS (falls back to secrets.h and defaults). Call once at boot. */
+/** Load from NVS (falls back to secrets.h and defaults). Call once at boot, after fleet_check_crash(). */
 void begin();
 
 /** The current settings. */

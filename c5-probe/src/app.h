@@ -32,4 +32,10 @@ bool press(int x, int y);
 void slide(int x, int y);
 void release();
 
+/** Show the code that adds this board to ESP Fleet, on HOME. Null or "": stop. */
+void joinCode(const char *code);
+
+/** Fill the screen with a message, at once. */
+void message(const char *title, const char *text);
+
 }  // namespace App

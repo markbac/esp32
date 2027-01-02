@@ -30,7 +30,7 @@ sequenceDiagram
   loop every 30 s
     P->>N: UDP broadcast to port 47800<br/>{"type":"hndprobe","id","ip","port":80,"adopted"}
   end
-  P->>N: mDNS _hndprobe._tcp, c5-xxxxxx.local<br/>TXT id, chip, bands, fw, adopted
+  P->>N: mDNS _hndprobe._tcp, c5-display.local<br/>TXT id, chip, bands, fw, adopted
   ML->>N: browse _hndprobe._tcp, listen on 47800
   ML->>P: GET /api/info
   P-->>ML: identity, link, capabilities, mode

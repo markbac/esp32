@@ -35,12 +35,22 @@
 
 static const char *POSIX_TZ = "GMT0BST,M3.5.0/1,M10.5.0";  // UK
 
+static const FleetConfig fleet = {
+    nullptr, nullptr, "C5 display", ESPFLEET_MARKER("c5-probe", PROBE_VERSION),
+    [](int percent) { App::message("Updating", (String(percent) + "%").c_str()); },
+    [](const char *title, const char *text) {
+      App::message(title, text);
+      delay(2500);  // long enough to read
+    },
+    App::joinCode, "c5-display"};
+
 void setup() {
   Serial.begin(115200);
   Serial.setTxTimeoutMs(0);  // never block when no PC has the port open
   delay(300);
   Serial.printf("# %s, PSRAM %u KB\n", Probe::FIRMWARE, (unsigned)(ESP.getPsramSize() / 1024));
 
+  fleet_check_crash(fleet);
   Settings::begin();
   Board::begin();
   Display::begin();  // splash while the radios start
@@ -54,6 +64,14 @@ void setup() {
   AirMonitor::begin();
   BleScan::begin();
   Probe::begin();
+  fleet_status([](JsonObject s) {
+    if (!isnan(Probe::env.tempC)) s["temperature_c"] = lroundf(Probe::env.tempC * 10) / 10.0;
+    if (!isnan(Probe::env.rh)) s["humidity"] = lroundf(Probe::env.rh);
+    s["in_meshlens"] = Probe::adopted();
+    s["wifi_rejoins"] = Net::rejoins();
+  });
+  fleet_begin();
+  fleet_serve(Probe::answer);
 
   Desk::begin();
 
@@ -62,6 +80,7 @@ void setup() {
 }
 
 void loop() {
+  fleet_loop();
   Console::poll();
   Input::poll();
   Sensors::poll();

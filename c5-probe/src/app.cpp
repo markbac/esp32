@@ -120,6 +120,32 @@ static void drawBanner() {
   text(u8g2_font_helvR08_tr, WHITE, r.x + 8, r.y + 32, f);
 }
 
+static char code[12] = "";
+static uint32_t codeHiddenAt = 0;  // tapped away, for a while
+static constexpr uint32_t CODE_AWAY_MS = 30000;
+
+void joinCode(const char *c) { strlcpy(code, c ? c : "", sizeof code); }
+static bool codeShown() { return code[0] && page == &Pages::home && millis() > bannerUntil && (!codeHiddenAt || millis() - codeHiddenAt > CODE_AWAY_MS); }
+
+static void drawCode() {
+  if (!codeShown()) return;
+  Rect r = bannerRect();
+  canvas->fillRoundRect(r.x, r.y, r.w, r.h, 6, DARKER);
+  canvas->drawRoundRect(r.x, r.y, r.w, r.h, 6, ACCENT);
+  textC(u8g2_font_helvR08_tr, GREY, r.x + r.w / 2, r.y + 14, "Type this on ESP Fleet's Devices page");
+  textC(u8g2_font_helvB14_tr, WHITE, r.x + r.w / 2, r.y + 35, code);
+}
+
+void message(const char *title, const char *words) {
+  Display::wake();
+  canvas->fillScreen(BLACK);
+  u8f.begin(*canvas);
+  u8f.setFontMode(1);
+  textC(u8g2_font_helvB12_tr, WHITE, SW / 2, SH / 2 - 14, title);
+  textC(u8g2_font_helvR08_tr, GREY, SW / 2, SH / 2 + 10, words);
+  Display::push();
+}
+
 static void drawFrame() {
   layout(isFullscreen());
   canvas->fillScreen(BLACK);
@@ -128,16 +154,21 @@ static void drawFrame() {
   if (page->draw) page->draw();
   u8f.begin(*canvas);  // a shared page may have bound the text renderer elsewhere
   drawBanner();
+  drawCode();
   if (!isFullscreen()) drawTabs();
   Display::push();
 }
 
 // ---------------------------------------------------------------- input
-static bool onBanner(int x, int y) { return bannerAllowed() && millis() < bannerUntil && bannerRect().hit(x, y); }
+static bool onBanner(int x, int y) { return ((bannerAllowed() && millis() < bannerUntil) || codeShown()) && bannerRect().hit(x, y); }
 
 void tap(int x, int y) {
   lastInput = millis();
   layout(isFullscreen());
+  if (codeShown() && bannerRect().hit(x, y)) {
+    codeHiddenAt = millis() | 1;
+    return;
+  }
   if (onBanner(x, y)) {
     bannerUntil = 0;
     open(Pages::alerts);

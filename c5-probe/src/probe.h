@@ -13,14 +13,18 @@
  */
 #pragma once
 #include <Arduino.h>
+#include <EspFleet.h>
+
+#define PROBE_VERSION "0.3.0"
 
 namespace Probe {
 
-static constexpr const char *FIRMWARE = "c5-probe 0.2.0";  ///< name and version
+static constexpr const char *FIRMWARE = "c5-probe " PROBE_VERSION;  ///< name and version
 static constexpr uint16_t BEACON_PORT = 47800;             ///< UDP discovery broadcast
 
-void begin();                ///< after Wi-Fi is started: identity, routes, server
-void poll();                 ///< call from loop(): HTTP, mDNS, beacon, pairing timeout
+void begin();                ///< after Wi-Fi is started and before fleet_begin(): identity, and what its addresses are
+int answer(const FleetRequest &request, String &reply, const char *&type);  ///< for fleet_serve()
+void poll();                 ///< call from loop(): mDNS, beacon, pairing timeout
 
 const char *id();            ///< e.g. "c5-df2a68" (from the MAC)
 bool adopted();

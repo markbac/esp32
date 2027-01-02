@@ -86,7 +86,6 @@ static void checkLink(uint32_t now) {
 void begin() {
   WiFi.mode(WIFI_STA);
   WiFi.setBandMode(WIFI_BAND_MODE_AUTO);
-  WiFi.setHostname("meshlens-probe");
   WiFi.setAutoReconnect(true);
   // Look at every channel on both bands and join the strongest unit.
   WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
