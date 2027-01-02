@@ -18,6 +18,9 @@ namespace Update7 {
 /** @brief Load or make the key, then add /update. Call after Wi-Fi has started (better random numbers). */
 void registerRoutes(WebServer &server, void (*onStart)());
 
+/** @brief True if the request being handled carries this panel's key. */
+bool permitted();
+
 /** @brief Answer "pair" on USB serial with this panel's id and key. Call from loop(). */
 void pollPairing();
 

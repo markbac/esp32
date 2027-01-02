@@ -31,7 +31,7 @@ size_t tailLen = 0;
 bool trial = false, checked = false;
 uint32_t wifiSince = 0, offSince = 0;
 
-bool permitted() { return key.length() && srv->header("X-Update") == "1" && srv->authenticate("panel", key.c_str()); }
+bool keyOk() { return key.length() && srv->header("X-Update") == "1" && srv->authenticate("panel", key.c_str()); }
 
 /** @brief The saved key, or a new one on the first start. */
 void loadKey() {
@@ -79,7 +79,7 @@ void receive() {
     done = marked = false;
     problem = "";
     tailLen = 0;
-    allowed = permitted();
+    allowed = keyOk();
     if (!allowed) return;
     if (trial) return fail("The present firmware is still on trial. Try again in a minute.");
     Log::println("[update] receiving firmware");
@@ -101,7 +101,7 @@ void receive() {
 
 void finish() {
   if (!key.length()) return srv->send(503, "text/plain", "Updates are off: the panel couldn't save its key.\n");
-  if (!permitted()) return srv->requestAuthentication(DIGEST_AUTH, "panel");
+  if (!keyOk()) return srv->requestAuthentication(DIGEST_AUTH, "panel");
   if (!done) {
     Log::printf("[update] refused: %s\n", *problem ? problem : "no file");
     srv->send(400, "text/plain", String(*problem ? problem : "No firmware file was sent.") + "\n");
@@ -126,6 +126,8 @@ void registerRoutes(WebServer &server, void (*onStart)()) {
   started = onStart;
   server.on("/update", HTTP_POST, finish, receive);
 }
+
+bool permitted() { return keyOk(); }
 
 String id() {
   String mac = WiFi.macAddress();

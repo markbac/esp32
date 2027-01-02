@@ -11,6 +11,12 @@
 #include <lgfx/v1/platforms/esp32s3/Panel_RGB.hpp>
 
 #include "board_config.h"
+#ifdef CP_BOUNCE_LINES
+#include "../panel/bounce_bus.h"
+using ScreenBus = BounceBus;
+#else
+using ScreenBus = lgfx::Bus_RGB;
+#endif
 
 namespace {
 
@@ -22,12 +28,14 @@ constexpr uint8_t GT911_ADDR_B = 0x14;
 
 /** @brief Device class wiring the RGB bus, panel, backlight and touch together. */
 class LGFX_CrowPanel : public lgfx::LGFX_Device {
-  lgfx::Bus_RGB bus_;
+  ScreenBus bus_;
   lgfx::Panel_RGB panel_;
   lgfx::Light_PWM light_;
   lgfx::Touch_GT911 touch_;
 
  public:
+  ScreenBus &bus() { return bus_; }
+
   /** @param touchAddr GT911 address found by probing (0 = no touch). */
   explicit LGFX_CrowPanel(uint8_t touchAddr) {
     {
@@ -178,6 +186,12 @@ bool touch(int &x, int &y) {
 void setBrightness(uint8_t level) {
   if (device) device->setBrightness(level);
 }
+
+#ifdef CP_BOUNCE_LINES
+bool setPixelClock(uint32_t hz) { return device && device->bus().setPixelClock(hz); }
+
+uint32_t refreshes() { return device ? device->bus().refreshes() : 0; }
+#endif
 
 uint8_t touchAddress() { return gtAddr; }
 

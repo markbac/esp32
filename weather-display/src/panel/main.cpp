@@ -40,6 +40,7 @@ bool redraw = true;
 int backlight = -1;
 uint32_t wakeUntilMs = 0, lastTouch = 0, lastRender = 0, lastSlow = 0, lastFlush = 0;
 uint32_t drawMs = 0;
+float refreshHz = 0;  ///< Measured over the last second or so.
 bool wasDown = false, swallow = false;
 int startX = 0, startY = 0, lastX = 0, lastY = 0;
 
@@ -187,6 +188,17 @@ void showUpdating() {
   redraw = true;  // If the update is refused, the page comes back.
 }
 
+/** @brief POST /api/screen?mhz=20: try a pixel clock. Needs the panel's key; a restart undoes it. */
+void setScreen() {
+  if (!Update7::permitted()) return server.requestAuthentication(DIGEST_AUTH, "panel");
+  const int mhz = server.arg("mhz").toInt();
+  if (mhz < 10 || mhz > 26 || !Display::setPixelClock(mhz * 1000000UL)) {
+    return server.send(400, "text/plain", "Use mhz=10 to 26.\n");
+  }
+  Log::printf("[panel] screen clock %d MHz\n", mhz);
+  server.send(200, "text/plain", "OK\n");
+}
+
 void sendStatus() {
   const Remote::Stats s = Remote::stats();
   JsonDocument d;
@@ -200,6 +212,7 @@ void sendStatus() {
   d["pictures"] = s.frames;
   d["pictureBytes"] = s.lastBytes;
   d["drawMs"] = drawMs;
+  d["refreshHz"] = refreshHz;
   d["tapMs"] = s.lastTapMs;
   d["failures"] = s.failures;
   d["rssi"] = Net::rssi();
@@ -242,6 +255,7 @@ void setup() {
     server.send(302);
   });
   server.on("/api/panel.json", HTTP_GET, sendStatus);
+  server.on("/api/screen", HTTP_POST, setScreen);
   Log::registerRoutes(server);
   NetTest::registerRoutes(server);
   WifiScan::registerRoutes(server);
@@ -265,6 +279,10 @@ void loop() {
   // Pictures are drawn as they arrive; the panel's own pages once a second.
   if (!asleep && (redraw || (online && !netMode) || due(lastRender, CP_RENDER_MS))) render();
   if (due(lastSlow, 1000)) {
+    static uint32_t count = 0, at = 0;
+    const uint32_t n = Display::refreshes(), now = millis();
+    refreshHz = (n - count) * 1000.0f / (now - at);
+    count = n, at = now;
     updateBacklight();
     Net::maintain();
     Update7::poll(Net::connected());

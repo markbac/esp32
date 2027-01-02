@@ -46,6 +46,14 @@ bool touch(int &x, int &y);
 /** @brief Backlight 0-255. */
 void setBrightness(uint8_t level);
 
+#ifdef CP_BOUNCE_LINES
+/** @brief Change the pixel clock while running (until the next restart). */
+bool setPixelClock(uint32_t hz);
+
+/** @brief Screen refreshes since start. */
+uint32_t refreshes();
+#endif
+
 /** @brief GT911 I2C address found at boot (0 if none). */
 uint8_t touchAddress();
 

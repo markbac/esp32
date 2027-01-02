@@ -108,16 +108,16 @@ def status(base):
         return None
 
 
-def login(key, challenge):
-    """The Authorization header that answers a digest challenge for POST /update."""
+def login(key, challenge, path="/update"):
+    """The Authorization header that answers a digest challenge for a POST to path."""
     c = urllib.request.parse_keqv_list(urllib.request.parse_http_list(challenge.split(" ", 1)[1]))
 
     def md5(text):
         return hashlib.md5(text.encode()).hexdigest()  # what the panel's web server speaks
 
     nc, cnonce = "00000001", uuid.uuid4().hex
-    answer = md5(f"{md5(f'panel:{c['realm']}:{key}')}:{c['nonce']}:{nc}:{cnonce}:auth:{md5('POST:/update')}")
-    return (f'Digest username="panel", realm="{c["realm"]}", nonce="{c["nonce"]}", uri="/update", qop=auth, nc={nc}, '
+    answer = md5(f"{md5(f'panel:{c['realm']}:{key}')}:{c['nonce']}:{nc}:{cnonce}:auth:{md5('POST:' + path)}")
+    return (f'Digest username="panel", realm="{c["realm"]}", nonce="{c["nonce"]}", uri="{path}", qop=auth, nc={nc}, '
             f'cnonce="{cnonce}", response="{answer}", opaque="{c.get("opaque", "")}"')
 
 
