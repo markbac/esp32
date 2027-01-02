@@ -42,16 +42,16 @@ pio run -e feather_s3_reverse_tft -t upload
 
 On Windows, `scripts/flash.ps1` handles the Feather switching to a new COM port partway through an upload.
 
-## Picture panel (trial)
+## Picture panel
 
-`crowpanel_thin` turns the CrowPanel into a screen for [LumaBoard](https://github.com/markbac/lumaboard): the server draws 800 x 480 pages and the panel shows the pictures and sends taps back. The Wi-Fi tests, SD card logs, sleep mode and a clock for when the server is away stay on the panel. The firmware fills 74% of a 1.9 MB slot, so there is room for two and it can be **updated over Wi-Fi**.
+`crowpanel_thin` turns the CrowPanel into a screen: a server draws 800 x 480 pages and the panel shows the pictures and sends taps back. The Wi-Fi tests, SD card logs, dimming, sleep and a clock for when the server is away stay on the panel. It is a **Managed** device of ESP Fleet (see its `docs/standard/esp32-device-standard.md`), which does its settings and its updates over Wi-Fi.
 
-1. Set `PANEL_SERVER` in `include/secrets.h`.
+1. Put the `esp-fleet` project beside this repository, and set `PANEL_SERVER` in `include/secrets.h`.
 2. First time, over USB: `pio run -e crowpanel_thin -t upload`. This changes the flash layout and **erases the history log** (download the CSV from `http://weather7.local` first). Settings and the SD card are kept.
-3. Still on USB: `python scripts/update_panel.py --pair`. The panel makes its own random update key on first start; this collects it into `~/.crowpanel.json`, so there is no password to choose or build in. Anyone with the panel on a USB cable can read the key. Erasing the whole flash makes a new one.
-4. Afterwards, over Wi-Fi: `pio run -e crowpanel_thin`, then `python scripts/update_panel.py`. New firmware is kept after 30 seconds of Wi-Fi; if it crashes or can't connect, the panel goes back to the old one.
+3. The panel finds ESP Fleet and shows a code along the top. Type it into ESP Fleet's Devices page.
+4. Afterwards: raise `PANEL_VERSION` in `src/panel/main.cpp`, build, `python ../../esp-fleet/tools/upload.py . --env crowpanel_thin`, and press Update in ESP Fleet. New firmware that crashes, or can't reach Wi-Fi or ESP Fleet, goes back by itself.
 
-`http://weather7.local/api/panel.json` shows sizes, timings and failures. To go back to the full weather station, flash `crowpanel_7` over USB. Not in the trial yet: the web settings page and night dimming.
+Port 80 has ESP Fleet's addresses and `/api/panel.json` (timings and failures). Logs and Wi-Fi tests are at `http://weather7.local:8080/logs`. Brightness, dimming and sleep come from the server with each picture (`src/panel/screen_rules.h`, tested by `test/host`). To go back to the full weather station, flash `crowpanel_7` over USB.
 
 ## Settings
 

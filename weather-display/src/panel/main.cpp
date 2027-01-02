@@ -3,12 +3,15 @@
  * @brief   CrowPanel 7" as a picture panel: LumaBoard draws the pages, this shows them.
  *
  * @details On the panel itself: touch, backlight and sleep, the Wi-Fi tests, SD
- *          logs, updates over Wi-Fi, and a clock for when the server is away.
+ *          logs, and a clock for when the server is away. ESP Fleet does its
+ *          settings and updates.
  */
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <ESPmDNS.h>
+#include <EspFleet.h>
 #include <WebServer.h>
+#include <WiFi.h>
 
 #include "air_survey.h"
 #include "board_config.h"
@@ -21,18 +24,23 @@
 #include "secrets_include.h"
 #include "settings.h"
 #include "ui_draw.h"
-#include "update.h"
 #include "wifi_scan.h"
 
 #ifndef PANEL_SERVER
 #define PANEL_SERVER "http://your-server:8107"
 #endif
 
+/// Raise it for every build that goes to ESP Fleet.
+#define PANEL_VERSION "1.0.1"
+
 using namespace UiDraw;
 
 namespace {
 
-WebServer server(80);
+constexpr int TOOLS_PORT = 8080;
+WebServer tools(TOOLS_PORT);  ///< Logs and Wi-Fi tests. Port 80 is ESP Fleet's, see answer().
+String serverUrl = PANEL_SERVER;
+char joinCode[12] = "";  ///< Shown until somebody types it into ESP Fleet.
 bool netMode = false;    ///< Showing the panel's own Network pages.
 bool wasOnline = false;
 bool asleep = false;
@@ -109,6 +117,12 @@ void drawOffline() {
   button(BTN_NETWORK, W / 2 - 120, 350, 240, 56, "Network tools");
 }
 
+/** @brief A strip over the top of any page. The code mustn't be sent anywhere, so it is drawn here. */
+void drawJoinCode() {
+  canvas.fillRect(0, 0, W, 48, C::ACCENT);
+  text((String("To add this panel, type ") + joinCode + " in ESP Fleet").c_str(), W / 2, 24, F::M, C::BG, td::middle_center);
+}
+
 void drawPicture(const uint8_t *jpg, size_t len) {
   if (!canvas.drawJpg(jpg, len, 0, 0)) Log::println("[panel] picture couldn't be drawn");
 }
@@ -118,6 +132,7 @@ void render() {
   if (netMode) drawNetwork();
   else if (!Remote::online()) drawOffline();
   else if (!Remote::picture(redraw, drawPicture)) return;  // Nothing new.
+  if (*joinCode) drawJoinCode();
   showCanvas();
   drawMs = millis() - t0;
   redraw = false;
@@ -215,35 +230,67 @@ void updateBacklight() {
   if (want != backlight) Display::setBrightness(backlight = want);
 }
 
-void showUpdating() {
-  canvas.fillScreen(C::BG);
-  text("Updating", W / 2, H / 2 - 20, F::L, C::TEXT, td::middle_center);
-  text("Keep the power on", W / 2, H / 2 + 30, F::S, C::MUTED, td::middle_center);
+/**
+ * @brief A message for while flash is being written, which stops the code that feeds the screen.
+ * @details The screen then repeats the strips it already has. Every strip of this page is the same, so a repeated
+ *          or misplaced one can't be seen. The progress bar is the whole page, filling from the left.
+ */
+void showSteady(const char *what, int percent = 0) {
+  constexpr int STRIP = 20;  // BounceBus::LINES
+  static_assert(H % STRIP == 0);
+  canvas.fillRect(0, 0, W, STRIP, C::BG);
+  canvas.fillRect(0, 0, W * percent / 100, STRIP, C::CARD2);
+  canvas.setClipRect(0, 0, W, STRIP);
+  text(what, W / 2, STRIP / 2, F::S, C::MUTED, td::middle_center);
+  canvas.clearClipRect();
+  auto *pixels = static_cast<uint8_t *>(canvas.getBuffer());
+  constexpr size_t BYTES = W * STRIP * 2;  // 16 bits a pixel
+  if (!pixels) return;
+  for (int i = 1; i < H / STRIP; ++i) memcpy(pixels + i * BYTES, pixels, BYTES);
   showCanvas();
+}
+
+/** @brief A full-screen message, before ESP Fleet restarts the panel, or after an update failed. */
+void showMessage(const char *title, const char *what) {
   Remote::setActive(false);
+  canvas.fillScreen(C::BG);
+  text(title, W / 2, H / 2 - 20, F::L, C::TEXT, td::middle_center);
+  text(what, W / 2, H / 2 + 30, F::S, C::MUTED, td::middle_center);
+  showCanvas();
+  Display::setBrightness(backlight = rules.day);  // It may be asleep.
   redraw = true;  // If the update is refused, the page comes back.
 }
 
-/** @brief POST /api/screen?mhz=20: try a pixel clock. Needs the panel's key; a restart undoes it. */
-void setScreen() {
-  if (!Update7::permitted()) return server.requestAuthentication(DIGEST_AUTH, "panel");
-  const int mhz = server.arg("mhz").toInt();
-  if (mhz < 10 || mhz > 26 || !Display::setPixelClock(mhz * 1000000UL)) {
-    return server.send(400, "text/plain", "Use mhz=10 to 26.\n");
-  }
-  Log::printf("[panel] screen clock %d MHz\n", mhz);
-  server.send(200, "text/plain", "OK\n");
-}
+const FleetConfig FLEET = {
+    nullptr, nullptr, "CrowPanel", ESPFLEET_MARKER("crowpanel", PANEL_VERSION),
+    [](int percent) {
+      static int shown = -1;
+      if (percent / 5 == shown) return;
+      shown = percent / 5;
+      Remote::setActive(false);
+      Display::setBrightness(backlight = rules.day);  // It may be asleep.
+      showSteady("Updating. Keep the power on.", percent);
+      redraw = true;  // If the update is refused, the page comes back.
+    },
+    [](const char *title, const char *what) {
+      showMessage(title, what);
+      delay(2500);  // Long enough to read.
+    },
+    [](const char *code) {
+      strlcpy(joinCode, code ? code : "", sizeof(joinCode));
+      redraw = true;
+    },
+    HOSTNAME};
 
-void sendStatus() {
+String statusJson() {
   const Remote::Stats s = Remote::stats();
   JsonDocument d;
-  d["id"] = Update7::id();
+  d["version"] = PANEL_VERSION;
   d["built"] = __DATE__ " " __TIME__;
-  d["firmware"] = Update7::state();
+  d["firmware"] = fleet_on_trial() ? "on trial" : "kept";
   d["sizeKB"] = sizeKB;
   d["slotKB"] = slotKB;
-  d["server"] = PANEL_SERVER;
+  d["server"] = serverUrl;
   d["online"] = Remote::online();
   d["pictures"] = s.frames;
   d["pictureBytes"] = s.lastBytes;
@@ -270,7 +317,23 @@ void sendStatus() {
   d["leastFreeHeap"] = ESP.getMinFreeHeap();
   String out;
   serializeJson(d, out);
-  server.send(200, "application/json", out);
+  return out;
+}
+
+/** @brief The panel's own addresses on port 80, beside ESP Fleet's. */
+int answer(const FleetRequest &r, String &reply, const char *&type) {
+  if (strcmp(r.method, "GET")) return 404;
+  if (!strcmp(r.path, "/api/panel.json")) {
+    reply = statusJson();
+    return 200;
+  }
+  if (!strcmp(r.path, "/") || !strcmp(r.path, "/logs")) {
+    type = "text/html; charset=utf-8";
+    reply = String("<!doctype html><title>CrowPanel</title><p>CrowPanel " PANEL_VERSION "</p><p><a href='http://") + Net::ip() +
+            ":" + TOOLS_PORT + "/logs'>Logs and Wi-Fi tests</a></p><p><a href='/api/panel.json'>Status</a></p>";
+    return 200;
+  }
+  return 404;
 }
 
 }  // namespace
@@ -278,14 +341,15 @@ void sendStatus() {
 void setup() {
   Serial.begin(115200);
   delay(300);
-  Log::println("\n=== CrowPanel picture panel ===");
+  Log::println("\n=== CrowPanel picture panel " PANEL_VERSION " ===");
+  Log::println("crowpanel-thin-firmware");  // The updater before ESP Fleet only takes firmware with this in it.
+  fleet_check_crash(FLEET);
+  fleet_text({.key = "server", .title = "Picture panel address", .help = "The service that draws the pages.", .restart = true, .locked = true}, &serverUrl, 80, true);
   canvas.setColorDepth(16);
   canvas.setPsram(true);
   if (!Display::begin() || !canvas.createSprite(W, H)) Log::println("[setup] display problem");
   state.page = Page::Wifi;
-  canvas.fillScreen(C::BG);
-  text("Connecting to Wi-Fi", W / 2, H / 2, F::M, C::TEXT, td::middle_center);
-  showCanvas();
+  showSteady("Connecting to Wi-Fi");
 
   sizeKB = ESP.getSketchSize() / 1024;
   slotKB = ESP.getFreeSketchSpace() / 1024;
@@ -301,27 +365,33 @@ void setup() {
   if (!ok) Net::begin(WIFI_SSID, WIFI_PASSWORD, WIFI_CONNECT_TIMEOUT_MS);
   Net::beginTime(POSIX_TZ);
 
-  static const char *HEADERS[] = {"X-Update"};
-  server.collectHeaders(HEADERS, 1);
-  server.on("/", HTTP_GET, [] {
-    server.sendHeader("Location", "/api/panel.json");
-    server.send(302);
+  fleet_status([](JsonObject s) {
+    s["backlight"] = backlight;
+    s["asleep"] = asleep;
+    s["server_answers"] = Remote::online();
+    s["picture_ms"] = drawMs;
+    s["failed_pictures"] = Remote::stats().failures;
   });
-  server.on("/api/panel.json", HTTP_GET, sendStatus);
-  server.on("/api/screen", HTTP_POST, setScreen);
-  Log::registerRoutes(server);
-  NetTest::registerRoutes(server);
-  WifiScan::registerRoutes(server);
-  AirSurvey::registerRoutes(server);
-  Update7::registerRoutes(server, showUpdating);
-  server.begin();
-  if (MDNS.begin(HOSTNAME)) MDNS.addService("http", "tcp", 80);
-  if (!Remote::begin(PANEL_SERVER)) Log::println("[setup] no memory for pictures");
+  fleet_paths([](JsonObject paths) {
+    JsonObject get = paths["/api/panel.json"]["get"].to<JsonObject>();
+    get["summary"] = "How the pictures and the screen are doing";
+    get["responses"]["200"]["description"] = "Timings, brightness and sleep times";
+  });
+  fleet_begin();
+  fleet_serve(answer);
+
+  Log::registerRoutes(tools);
+  NetTest::registerRoutes(tools);
+  WifiScan::registerRoutes(tools);
+  AirSurvey::registerRoutes(tools);
+  tools.begin();
+  if (MDNS.begin(WiFi.getHostname())) MDNS.addService("http", "tcp", 80);
+  if (!Remote::begin(serverUrl.c_str())) Log::println("[setup] no memory for pictures");
 }
 
 void loop() {
-  server.handleClient();
-  Update7::pollPairing();
+  fleet_loop();
+  tools.handleClient();
   if (due(lastTouch, CP_TOUCH_POLL_MS)) touch();
   if (Remote::networkAsked()) openNetwork(true);
   const bool online = Remote::online();
@@ -338,7 +408,6 @@ void loop() {
     count = n, at = now;
     updateBacklight();
     Net::maintain();
-    Update7::poll(Net::connected());
     WifiScan::poll();
     AirSurvey::poll();
     if (!netMode) Remote::setActive(!asleep && !NetTest::running() && !AirSurvey::active());

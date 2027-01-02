@@ -38,6 +38,10 @@
 #include "ui_draw.h"
 #include "wifi_scan.h"
 
+#ifndef LOGS_AT
+#define LOGS_AT HOSTNAME ".local/logs"
+#endif
+
 namespace UiDraw {
 namespace {
 
@@ -713,8 +717,8 @@ void monitorPage() {
   constexpr int sy = ty + th + M, sh = BOTTOM - sy;
   card(M, sy, W - 2 * M, sh);
   if (!run && !m.count) {
-    para("Each minute and every event is saved to the SD card (/logs/net-YYYY-MM-DD.jsonl) and shown at http://" HOSTNAME
-         ".local/logs, where you can also start a run from your phone. Up to 8 hours, e.g. a whole evening.",
+    para("Each minute and every event is saved to the SD card (/logs/net-YYYY-MM-DD.jsonl) and shown at http://" LOGS_AT
+         ", where you can also start a run from your phone. Up to 8 hours, e.g. a whole evening.",
          M + 16, sy + 12, W - 2 * M - 32);
     return;
   }
@@ -815,7 +819,7 @@ void pageNetHelp() {
            x2, y, w2);
   y = term("3. Test", "30 s test. Router bad = Wi-Fi problem; only internet bad = broadband problem.", x2, y, w2);
   y = term("4. Monitor", "For problems that come and go: run 1-8 h while they happen, then check Events.", x2, y, w2);
-  para("Logs: SD card and http://" HOSTNAME ".local/logs. This radio sees 2.4 GHz only, not 5 GHz.", x2, y, w2, F::XS,
+  para("Logs: SD card and http://" LOGS_AT ". This radio sees 2.4 GHz only, not 5 GHz.", x2, y, w2, F::XS,
        C::DIM);
 }
 

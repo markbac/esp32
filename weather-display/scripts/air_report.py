@@ -73,7 +73,7 @@ def fetch(host, run):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--host", default="weather7.local")
+    ap.add_argument("--host", default="weather7.local:8080", help="without :8080 for the full weather station")
     ap.add_argument("--run", action="store_true", help="start a new 20 s survey first")
     ap.add_argument("--file", help="read a saved /api/air.json instead")
     args = ap.parse_args()
