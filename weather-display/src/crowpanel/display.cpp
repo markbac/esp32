@@ -188,6 +188,12 @@ void setBrightness(uint8_t level) {
 }
 
 #ifdef CP_SCREEN_BUFFERS
+void stop() {
+  if (!device) return;
+  device->setBrightness(0);
+  device->bus().stop();
+}
+
 bool setPixelClock(uint32_t hz) { return device && device->bus().setPixelClock(hz); }
 
 uint32_t lateRefills(uint32_t &worstPercent) { return device ? device->bus().lateRefills(worstPercent) : 0; }

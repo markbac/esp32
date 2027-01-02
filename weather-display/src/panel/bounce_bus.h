@@ -29,6 +29,7 @@ class BounceBus : public lgfx::Bus_RGB {
   uint32_t allowed_ = 1;  ///< CPU cycles one buffer lasts on the screen.
   int size_ = 0;  ///< Bytes in a picture.
   volatile uint32_t copy_ = 0;
+  volatile bool stopping_ = false;
   uint32_t due_ = 0;      ///< When the last buffer should have run out.
   static constexpr int LINES = 20;  ///< Per buffer; there are two.
 
@@ -41,6 +42,7 @@ class BounceBus : public lgfx::Bus_RGB {
   /** @brief Refill the buffer that has just been shown. It must be done before the other one runs out. */
   static bool onEmpty(esp_lcd_panel_handle_t, void *to, int pos, int len, void *self) {
     auto *bus = static_cast<BounceBus *>(self);
+    if (bus->stopping_) return false;
     const uint32_t start = esp_cpu_get_cycle_count();
     memcpy(to, bus->fb_ + pos * 2, len);
     const uint32_t end = esp_cpu_get_cycle_count();
@@ -115,6 +117,20 @@ class BounceBus : public lgfx::Bus_RGB {
 
   void release() override {}  ///< The screen stays on for as long as the panel runs.
   uint8_t *getDMABuffer(uint32_t) override { return fb_; }
+
+  /**
+   * @brief Stop feeding the screen, for good. Call before a restart.
+   * @details Otherwise the chip hangs while it switches the cache off, until a watchdog resets it. That looks like a
+   *          crash, and ESP Fleet's trial then undoes the update that was just installed.
+   */
+  void stop() {
+    if (!panel_ || stopping_) return;
+    stopping_ = true;
+    delay(3);  // Longer than one buffer lasts, so a copy that had begun is over.
+    for (int i = 0; i < 20 && !Cache_DCache_Preload_Done(); ++i) delay(1);
+    esp_lcd_panel_del(panel_);
+    panel_ = nullptr;
+  }
 
   /** @brief Change the pixel clock from the next refresh on. */
   bool setPixelClock(uint32_t hz) {

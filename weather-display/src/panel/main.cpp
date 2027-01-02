@@ -31,7 +31,7 @@
 #endif
 
 /// Raise it for every build that goes to ESP Fleet.
-#define PANEL_VERSION "1.0.1"
+#define PANEL_VERSION "1.0.2"
 
 using namespace UiDraw;
 
@@ -348,6 +348,7 @@ void setup() {
   canvas.setColorDepth(16);
   canvas.setPsram(true);
   if (!Display::begin() || !canvas.createSprite(W, H)) Log::println("[setup] display problem");
+  esp_register_shutdown_handler(Display::stop);  // Without it, every restart hangs and looks like a crash.
   state.page = Page::Wifi;
   showSteady("Connecting to Wi-Fi");
 

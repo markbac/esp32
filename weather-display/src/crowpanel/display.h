@@ -47,6 +47,9 @@ bool touch(int &x, int &y);
 void setBrightness(uint8_t level);
 
 #ifdef CP_SCREEN_BUFFERS
+/** @brief Turn the screen off for good, before a restart. */
+void stop();
+
 /** @brief Change the pixel clock while running (until the next restart). */
 bool setPixelClock(uint32_t hz);
 
