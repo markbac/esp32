@@ -9,6 +9,8 @@
 // Tap for the energy page: electricity in use now, and today's electricity and gas.
 // Tap again for the lights page: buttons for the office lights.
 //
+// Managed by ESP Fleet: settings, updates over Wi-Fi, and a code on the screen to add it.
+//
 // Press BOOT to invert the panel's colours if they come out wrong (remembered).
 //
 // Each character is a "flap" that, when it changes, steps through its
@@ -21,10 +23,10 @@
 #include <Arduino.h>
 #include <SPI.h>
 #include <WiFi.h>
-#include <Preferences.h>
 #include <Wire.h>
 #include <time.h>
 
+#include <EspFleet.h>
 #include <HTTPClient.h>
 
 #include "lights_page.h"
@@ -56,6 +58,11 @@ static constexpr uint32_t WIFI_RETRY_MS = 20000;
 #ifndef METER_LOST_MS
 #define METER_LOST_MS (5 * 60 * 1000)  // no reply for this long: every figure is old
 #endif
+
+// Settings, changed on ESP Fleet's page. The addresses need a restart, as other tasks read them.
+static bool inverted = true;  // this panel shows colours inverted unless INVON is sent
+static int backAfterS = 60;
+static String meterUrl = METER_URL, lightsUrl = LIGHTS_URL;
 
 static constexpr uint32_t FLIP_MS = 90;        // one half of a flip (fold or drop)
 static constexpr uint32_t SPI_HZ = 40000000;
@@ -392,7 +399,7 @@ static void meterTask(void *) {
       HTTPClient http;
       http.setConnectTimeout(4000);
       http.setTimeout(4000);
-      code = http.begin(METER_URL) ? http.GET() : -1;
+      code = http.begin(meterUrl) ? http.GET() : -1;
       if (code == 200 && !meterParse(http.getString().c_str(), d)) code = -2;
       http.end();
     }
@@ -514,7 +521,7 @@ static void lightsTask(void *) {
       char body[96];
       snprintf(body, sizeof body, "{\"entity\":\"%s\",\"on\":%s}", LIGHTS[cmd.light].id, cmd.on ? "true" : "false");
       int code = -1;
-      if (http.begin(LIGHTS_URL "/set")) {
+      if (http.begin(lightsUrl + "/set")) {
         http.addHeader("Content-Type", "application/json");
         code = http.POST(body);
       }
@@ -537,7 +544,7 @@ static void lightsTask(void *) {
     HTTPClient http;
     http.setConnectTimeout(3000);
     http.setTimeout(6000);
-    if (http.begin(LIGHTS_URL) && http.GET() == 200) {
+    if (http.begin(lightsUrl) && http.GET() == 200) {
       String s = http.getString();
       xSemaphoreTake(lightsLock, portMAX_DELAY);
       if (lightsParse(s.c_str(), lights, millis())) lightsReplyMs = millis() | 1;
@@ -620,8 +627,6 @@ static bool drawLights(bool force) {
 
 // ------------------------------------------------------------------ colour inversion (BOOT button)
 static constexpr int PIN_BOOT = 9;
-static Preferences prefs;
-static bool inverted = false;
 
 static void applyInversion() { lcdCommand(inverted ? 0x21 : 0x20); }
 
@@ -737,8 +742,42 @@ static bool tapped(uint32_t now, uint32_t *edgeUs, int *screenX, int *screenY) {
 // A tap goes clock -> energy -> lights. On the lights page the top strip goes back to the
 // clock. A minute without a touch goes back to the clock from either page, which also means
 // a stray tap later can't switch a light.
-enum Page { PAGE_CLOCK, PAGE_ENERGY, PAGE_LIGHTS };
-static constexpr uint32_t PAGE_TIMEOUT_MS = 60000;
+// Until ESP Fleet knows the clock, its code takes turns with the clock, 10 s each.
+enum Page { PAGE_CLOCK, PAGE_ENERGY, PAGE_LIGHTS, PAGE_CODE };
+static constexpr uint32_t CODE_TURN_MS = 10000;
+
+// ------------------------------------------------------------------ ESP Fleet
+static char joinCode[12] = "";
+
+static void message(const char *title, const char *big, const char *small) {
+  frame.fillScreen(COL_BG);
+  Rect all = {0, 0, SCR_W, SCR_H};
+  textMid(all, 40, u8g2_font_helvB14_tf, COL_LABEL, title);
+  textMid(all, 102, u8g2_font_helvB24_tf, COL_TEXT, big);
+  textMid(all, 150, u8g2_font_helvB10_tf, COL_LABEL, small);
+  pushFrame();
+}
+
+static const FleetConfig fleet = {
+    nullptr, nullptr, "C6 clock", ESPFLEET_MARKER("c6-flap-clock", "1.0.0"),
+    [](int percent) { message("UPDATING", (String(percent) + "%").c_str(), "Leave it plugged in"); },
+    [](const char *title, const char *text) {
+      message(title, "", text);
+      delay(2500);  // long enough to read
+    },
+    [](const char *code) { strlcpy(joinCode, code ? code : "", sizeof joinCode); }};
+
+static void fleetSettings() {
+  fleet_int({.key = "back", .title = "Back to the clock after", .unit = "s", .group = "Screen", .help = "How long the other pages stay without a touch."}, &backAfterS, 10, 600, 10);
+  fleet_bool({.key = "invert", .title = "Invert the panel", .group = "Screen", .help = "Change this if the colours look like a negative. The BOOT button does the same.", .changed = applyInversion}, &inverted);
+  fleet_text({.key = "meter", .title = "Energy figures from", .group = "Servers", .restart = true, .locked = true}, &meterUrl, 100, true);
+  fleet_text({.key = "lights", .title = "Lights from", .group = "Servers", .restart = true, .locked = true}, &lightsUrl, 100, true);
+  fleet_status([](JsonObject s) {
+    s["clock_set"] = timeValid();
+    s["upside_down"] = upsideDown;
+    s["energy_answer"] = meterStatus == 200;
+  });
+}
 
 // ------------------------------------------------------------------ main
 void setup() {
@@ -748,12 +787,11 @@ void setup() {
   Serial.setTxTimeoutMs(0);
   delay(300);
   Serial.println("# flap clock starting");
+  fleet_check_crash(fleet);
 
   lcdInit();
   pinMode(PIN_BOOT, INPUT_PULLUP);
-  prefs.begin("flapclock", false);
-  // This panel shows colours inverted unless INVON is sent, so inversion is on by default.
-  inverted = prefs.getBool("inv", true);
+  fleetSettings();
   applyInversion();
   bool imu = imuInit();  // also starts the I2C bus
   touchInit();
@@ -785,12 +823,15 @@ void setup() {
   lightCmds = xQueueCreate(12, sizeof(LightCmd));
   xTaskCreate(lightsTask, "lights", 8192, nullptr, 1, nullptr);
   xTaskCreate(meterTask, "meter", 8192, nullptr, 1, nullptr);
+  fleet_begin();
+  fleet_serve();
 }
 
 void loop() {
   static uint32_t lastTick = 0, lastImu = 0, lastLog = 0;
   static bool synced = false;
   static wl_status_t lastWifi = WL_IDLE_STATUS;
+  fleet_loop();
   uint32_t now = millis();
 
   wl_status_t ws = WiFi.status();
@@ -831,8 +872,8 @@ void loop() {
   if (!btn && lastBtn && now - lastBtnMs > 300) {
     lastBtnMs = now;
     inverted = !inverted;
-    prefs.putBool("inv", inverted);
     applyInversion();
+    fleet_store("invert");
     Serial.printf("# colours %s\n", inverted ? "inverted" : "normal");
   }
   lastBtn = btn;
@@ -905,10 +946,12 @@ void loop() {
   Page before = page;
   if (tap) {
     lastTapMs = now;
-    if (page == PAGE_CLOCK) page = PAGE_ENERGY;
+    if (page == PAGE_CLOCK || page == PAGE_CODE) page = PAGE_ENERGY;
     else if (page == PAGE_ENERGY) page = PAGE_LIGHTS;
     else if (lightsTap(tapX, tapY)) page = PAGE_CLOCK;
-  } else if (page != PAGE_CLOCK && now - lastTapMs > PAGE_TIMEOUT_MS) {
+  } else if (page == PAGE_CLOCK || page == PAGE_CODE) {
+    page = *joinCode && now / CODE_TURN_MS % 2 ? PAGE_CODE : PAGE_CLOCK;
+  } else if (now - lastTapMs > backAfterS * 1000UL) {
     page = PAGE_CLOCK;
     Serial.println("# timeout -> clock");
   }
@@ -926,6 +969,11 @@ void loop() {
     int a = SCR_W, b = -1;
     updateFlaps(flaps, now, &a, &b);
     pushFrame();
+  }
+  static char shownCode[sizeof joinCode];
+  if (page == PAGE_CODE && (page != before || strcmp(shownCode, joinCode))) {
+    strcpy(shownCode, joinCode);
+    message("ADD ME TO ESP FLEET", joinCode, "Type this code on its Devices page");
   }
   if (page == PAGE_ENERGY) {
     // The first draw shows the figures at once; after that they flip.
