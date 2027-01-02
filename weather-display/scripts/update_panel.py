@@ -31,7 +31,7 @@ def main():
         return
     base = "http://" + (sys.argv[1] if len(sys.argv) > 1 else "weather7.local")
     firmware = (ROOT / ".pio/build/crowpanel_thin/firmware.bin").read_bytes()
-    before = status(base)
+    before = status(base) or status(base) or status(base)  # It can miss one while it is busy.
     if before is None:
         sys.exit(f"No panel at {base}.")
     key = keys().get(before["id"]) or pair().get(before["id"])
