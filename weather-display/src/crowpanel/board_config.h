@@ -6,7 +6,7 @@
 
 #include <stdint.h>
 
-/** @brief RGB pixel clock. 12-16 MHz works; lower is steadier when PSRAM is busy. */
+/** @brief RGB pixel clock. 12-16 MHz works; lower is steadier when PSRAM is busy. 20 MHz makes the picture scroll. */
 #ifndef CP_PCLK_HZ
 #define CP_PCLK_HZ 13000000UL
 #endif
