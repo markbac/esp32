@@ -38,6 +38,7 @@ bool wasOnline = false;
 bool asleep = false;
 bool redraw = true;
 int backlight = -1;
+ScreenRules rules;  ///< From the server; until then, what was saved last time.
 uint32_t wakeUntilMs = 0, lastTouch = 0, lastRender = 0, lastSlow = 0, lastFlush = 0;
 uint32_t drawMs = 0;
 uint32_t sizeKB = 0, slotKB = 0;  ///< Read once: reading flash holds up the screen.
@@ -181,14 +182,36 @@ void touch() {
   wasDown = down;
 }
 
-void updateBacklight() {
+/** @brief The rules kept in flash. The dimming times aren't: they change daily and come with the first picture. */
+void loadRules() {
   const SettingsData cfg = Settings::get();
+  rules.day = max<int>(cfg.backlightDay, 5);
+  rules.night = cfg.backlightNight;
+  rules.sleep = cfg.sleepEnabled;
+  rules.sleepFrom = cfg.sleepStartMin;
+  rules.sleepTo = cfg.sleepEndMin;
+}
+
+void saveRules() {
+  SettingsData cfg = Settings::get();
+  if (cfg.backlightDay == rules.day && cfg.backlightNight == rules.night && cfg.sleepEnabled == (rules.sleep != 0) &&
+      cfg.sleepStartMin == rules.sleepFrom && cfg.sleepEndMin == rules.sleepTo) return;
+  cfg.backlightDay = rules.day;
+  cfg.backlightNight = rules.night;
+  cfg.sleepEnabled = rules.sleep != 0;
+  cfg.sleepStartMin = rules.sleepFrom;
+  cfg.sleepEndMin = rules.sleepTo;
+  Settings::set(cfg);  // Written to flash a few seconds after the last change.
+}
+
+void updateBacklight() {
+  if (Remote::newRules(rules)) saveRules();
   tm t;
-  const bool sleepNow = cfg.sleepEnabled && Net::localTime(t) && static_cast<int32_t>(wakeUntilMs - millis()) <= 0 &&
-                        Settings::inSleepWindow(cfg, t.tm_hour * 60 + t.tm_min);
-  if (asleep && !sleepNow) redraw = true;
-  asleep = sleepNow;
-  const int want = asleep ? 0 : cfg.backlightDay;
+  const int minute = Net::localTime(t) ? t.tm_hour * 60 + t.tm_min : -1;
+  const int want = screenLevel(rules, minute, static_cast<int32_t>(wakeUntilMs - millis()) > 0);
+  if (asleep && want) redraw = true;
+  if (asleep != !want) Log::printf("[panel] screen %s\n", want ? "on" : "asleep");
+  asleep = !want;
   if (want != backlight) Display::setBrightness(backlight = want);
 }
 
@@ -234,6 +257,14 @@ void sendStatus() {
   d["tapMs"] = s.lastTapMs;
   d["failures"] = s.failures;
   d["rssi"] = Net::rssi();
+  d["asleep"] = asleep;
+  d["backlight"] = backlight;
+  JsonObject screen = d["screen"].to<JsonObject>();  // The server takes these over if it has none of its own.
+  screen["day"] = rules.day;
+  screen["night"] = rules.night;
+  screen["sleep"] = rules.sleep != 0;
+  screen["from"] = rules.sleepFrom;
+  screen["to"] = rules.sleepTo;
   d["upSeconds"] = millis() / 1000;
   d["freeHeap"] = ESP.getFreeHeap();
   d["leastFreeHeap"] = ESP.getMinFreeHeap();
@@ -261,7 +292,9 @@ void setup() {
   Log::begin();
   Log::bootReport();
   Settings::begin();
-  updateBacklight();
+  loadRules();
+  Display::setBrightness(backlight = rules.day);
+
   const SettingsData cfg = Settings::get();
   bool ok = false;
   if (cfg.wifiSsid.length()) ok = Net::begin(cfg.wifiSsid.c_str(), cfg.wifiPassword.c_str(), WIFI_CONNECT_TIMEOUT_MS);

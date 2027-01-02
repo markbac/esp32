@@ -34,6 +34,9 @@ bool drawn = true;
 bool everOk = false;
 uint32_t failingSinceMs = 0;  ///< 0 = the last request was fine.
 Remote::Stats stats_;
+char rulesText[48] = "";      ///< As the server sent them, to notice a change.
+ScreenRules rules;
+bool rulesNew = false;
 volatile bool active = true;
 volatile bool askedNetwork = false;
 
@@ -77,14 +80,24 @@ bool readAll(WiFiClient &in, uint8_t *to, size_t len) {
   return true;
 }
 
+/** @brief Take in the X-Screen header, if it says something new. */
+void takeRules(const String &text) {
+  if (!text.length() || text.length() >= sizeof(rulesText)) return;
+  Lock l;
+  if (text == rulesText) return;
+  strlcpy(rulesText, text.c_str(), sizeof(rulesText));
+  if (parseScreenRules(rulesText, rules)) rulesNew = true;
+  else Log::println("[panel] screen rules not understood");
+}
+
 /** @brief One request on a kept-open connection; takes in the picture if there is one. @p work is the task's own buffer. */
 bool ask(HTTPClient &http, WiFiClient &client, bool post, const String &path, uint8_t *&work) {
-  static const char *WANT[] = {"X-Frame", "X-Action"};
+  static const char *WANT[] = {"X-Frame", "X-Action", "X-Screen"};
   http.setReuse(true);
   http.setConnectTimeout(3000);
   http.setTimeout((WAIT_S + 4) * 1000);
   if (!http.begin(client, base + path)) return false;
-  http.collectHeaders(WANT, 2);
+  http.collectHeaders(WANT, 3);
   if (post) http.addHeader("X-Panel", "1");
   const int status = post ? http.POST("") : http.GET();
   bool ok = status == 204;
@@ -105,6 +118,7 @@ bool ask(HTTPClient &http, WiFiClient &client, bool post, const String &path, ui
     }
   }
   if (ok && http.header("X-Action") == "network") askedNetwork = true;
+  if (ok) takeRules(http.header("X-Screen"));
   http.end();
   if (!ok) {
     client.stop();
@@ -190,6 +204,14 @@ bool tap(int x, int y) {
 bool networkAsked() {
   if (!askedNetwork) return false;
   askedNetwork = false;
+  return true;
+}
+
+bool newRules(ScreenRules &out) {
+  Lock l;
+  if (!rulesNew) return false;
+  rulesNew = false;
+  out = rules;
   return true;
 }
 

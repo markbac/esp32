@@ -10,6 +10,8 @@
 
 #include <Arduino.h>
 
+#include "screen_rules.h"
+
 namespace Remote {
 
 /** @brief Allocate the picture buffers and start both tasks. */
@@ -33,6 +35,9 @@ bool tap(int x, int y);
 
 /** @brief True once after the server said the last tap was for the panel's own Network tools. */
 bool networkAsked();
+
+/** @brief True when the server has sent different brightness and sleep rules since the last call. */
+bool newRules(ScreenRules &out);
 
 /** @brief Timings for /api/panel.json. */
 struct Stats {
