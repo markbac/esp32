@@ -6,6 +6,9 @@
 //   [1][4]  :  [3][7]                         <- big hour/minute flaps
 //   [M][O][N] [1][6] [N][O][V]      [4][2]    <- date and seconds flaps
 //
+// Tap for the energy page: electricity in use now, and today's electricity and gas.
+// Tap again for the lights page: buttons for the office lights.
+//
 // Press BOOT to invert the panel's colours if they come out wrong (remembered).
 //
 // Each character is a "flap" that, when it changes, steps through its
@@ -22,7 +25,10 @@
 #include <Wire.h>
 #include <time.h>
 
-#include <wifi_diag.h>
+#include <HTTPClient.h>
+
+#include "lights_page.h"
+#include "meter_data.h"
 
 #include <Adafruit_GFX.h>
 #include <U8g2_for_Adafruit_GFX.h>
@@ -36,6 +42,20 @@
 // ------------------------------------------------------------------ config
 static const char *POSIX_TZ = "GMT0BST,M3.5.0/1,M10.5.0";  // UK
 static const char *NTP_SERVER = "pool.ntp.org";
+
+static constexpr uint32_t WIFI_RETRY_MS = 20000;
+#ifndef METER_URL
+#define METER_URL "http://192.168.1.10:8094/api/meter.json"  // example: set yours in secrets.h
+#endif
+#ifndef LIGHTS_URL
+#define LIGHTS_URL "http://192.168.1.10:8101/api/lights"  // example: set yours in secrets.h
+#endif
+#ifndef METER_EVERY_MS
+#define METER_EVERY_MS 30000
+#endif
+#ifndef METER_LOST_MS
+#define METER_LOST_MS (5 * 60 * 1000)  // no reply for this long: every figure is old
+#endif
 
 static constexpr uint32_t FLIP_MS = 90;        // one half of a flip (fold or drop)
 static constexpr uint32_t SPI_HZ = 40000000;
@@ -278,6 +298,7 @@ static void drawFlap(Flap &f, float t) {
 }
 
 static const char DIGITS[] = "0123456789";
+static const char POWER_DIGITS[] = " 0123456789";
 static const char ALNUM[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 
 // Layout (landscape 320x172).
@@ -313,8 +334,9 @@ static void setTargets(const char *hhmm, const char *ss, const char *date) {
 }
 
 // Advance animations; returns the dirty x-range in *x0..*x1.
-static void updateFlaps(uint32_t now, int *x0, int *x1) {
-  for (auto &f : flaps) {
+template <size_t N>
+static void updateFlaps(Flap (&set)[N], uint32_t now, int *x0, int *x1) {
+  for (auto &f : set) {
     if (f.flipStart == 0 && f.shown != f.target) {
       f.next = stepAfter(f, f.shown);
       f.flipStart = now ? now : 1;
@@ -346,6 +368,254 @@ static void drawStatic() {
   frame.fillRoundRect(153, 40, 10, 10, 2, COL_TEXT);
   frame.fillRoundRect(153, 74, 10, 10, 2, COL_TEXT);
   for (auto &f : flaps) f.dirty = true;
+}
+
+static bool timeValid() { return time(nullptr) > 1700000000; }
+
+// ------------------------------------------------------------------ energy page
+// Wattson is asked every half minute by a task of its own, so a slow reply never
+// holds up the flaps.
+static SemaphoreHandle_t meterLock;
+static MeterData meterShared;
+static uint32_t meterReplyMs = 0;  // millis() of the last good reply
+static volatile int meterStatus = 0;  // last HTTP result; 200 = fine, 0 = not asked yet
+
+static void meterTask(void *) {
+  for (;;) {
+    if (WiFi.status() != WL_CONNECTED) {
+      vTaskDelay(pdMS_TO_TICKS(1000));
+      continue;
+    }
+    MeterData d;
+    int code;
+    {
+      HTTPClient http;
+      http.setConnectTimeout(4000);
+      http.setTimeout(4000);
+      code = http.begin(METER_URL) ? http.GET() : -1;
+      if (code == 200 && !meterParse(http.getString().c_str(), d)) code = -2;
+      http.end();
+    }
+    if (code == 200) {
+      xSemaphoreTake(meterLock, portMAX_DELAY);
+      meterShared = d;
+      meterReplyMs = millis();
+      xSemaphoreGive(meterLock);
+    }
+    if (code != meterStatus) Serial.printf("# meter status %d\n", code);
+    meterStatus = code;
+    vTaskDelay(pdMS_TO_TICKS(METER_EVERY_MS));
+  }
+}
+
+static constexpr int PWR_W = 48, PWR_H = 70, PWR_Y = 22;
+static Flap powerFlaps[] = {
+    {8, PWR_Y, PWR_W, PWR_H, u8g2_font_logisoso50_tn, POWER_DIGITS, ' ', ' ', ' ', 0, true},
+    {58, PWR_Y, PWR_W, PWR_H, u8g2_font_logisoso50_tn, POWER_DIGITS, ' ', ' ', ' ', 0, true},
+    {108, PWR_Y, PWR_W, PWR_H, u8g2_font_logisoso50_tn, POWER_DIGITS, ' ', ' ', ' ', 0, true},
+    {158, PWR_Y, PWR_W, PWR_H, u8g2_font_logisoso50_tn, POWER_DIGITS, ' ', ' ', ' ', 0, true},
+    {208, PWR_Y, PWR_W, PWR_H, u8g2_font_logisoso50_tn, POWER_DIGITS, ' ', ' ', ' ', 0, true},
+};
+static const uint16_t COL_LABEL = rgb(150, 150, 150), COL_OLD = rgb(95, 95, 95);
+static const uint16_t COL_LEVEL[] = {rgb(60, 200, 90), rgb(255, 170, 0), rgb(255, 60, 50)};
+
+static void textAt(int x, int y, const uint8_t *font, uint16_t col, const char *s, bool right = false) {
+  u8f.begin(frame);
+  u8f.setFont(font);
+  u8f.setFontMode(1);
+  u8f.setForegroundColor(col);
+  u8f.setCursor(right ? x - u8f.getUTF8Width(s) : x, y);
+  u8f.print(s);
+}
+
+// Redraw what isn't a flap, if it changed. True if the whole frame needs sending.
+static bool drawEnergy(bool force) {
+  xSemaphoreTake(meterLock, portMAX_DELAY);
+  MeterData d = meterShared;
+  uint32_t replyMs = meterReplyMs;
+  xSemaphoreGive(meterLock);
+  uint32_t now = time(nullptr);
+  time_t t = now;
+  struct tm tmv;
+  localtime_r(&t, &tmv);
+  tmv.tm_hour = tmv.tm_min = tmv.tm_sec = 0;
+  tmv.tm_isdst = -1;
+  if (timeValid()) meterDropYesterday(d, mktime(&tmv));
+
+  bool oldW = meterOld(d.wattsAt, now, WATTS_OLD_S), oldE = meterOld(d.elecAt, now, ELEC_OLD_S),
+       oldG = meterOld(d.gasAt, now, GAS_OLD_S);
+  // This works even before the clock has the time.
+  bool lost = millis() - replyMs > METER_LOST_MS;
+  if (lost) oldW = oldE = oldG = true;
+  char w[6], ek[24], ec[24], gk[24], gc[24], status[32] = "";
+  wattsText(d.watts, w);
+  kwhText(d.elecKwh, ek, sizeof ek);
+  costText(d.elecGbp, d.costEstimated, ec, sizeof ec);
+  kwhText(d.gasKwh, gk, sizeof gk);
+  costText(d.gasGbp, false, gc, sizeof gc);
+  if (d.wattsAt == 0) strcpy(status, meterStatus == 0 || meterStatus == 200 ? "Waiting for data" : "No answer");
+  else if (lost) strcpy(status, "No answer");
+  else if (oldW) ageText(d.wattsAt, now, status, sizeof status);
+
+  char sig[180];
+  snprintf(sig, sizeof sig, "%s|%s|%s|%s|%s|%s|%d%d%d", w, ek, ec, gk, gc, status, oldW, oldE, oldG);
+  static char lastSig[180];
+  if (!force && !strcmp(sig, lastSig)) return false;
+  strcpy(lastSig, sig);
+
+  for (int i = 0; i < 5; i++) {
+    powerFlaps[i].target = w[i];
+    powerFlaps[i].textCol = oldW ? COL_OLD : COL_TEXT;
+    powerFlaps[i].dirty = true;
+  }
+  frame.fillScreen(COL_BG);
+  textAt(8, 15, u8g2_font_helvB10_tf, COL_LABEL, "ELECTRICITY NOW");
+  textAt(SCR_W - 8, 15, u8g2_font_helvB10_tf, COL_LEVEL[POWER_MEDIUM], status, true);
+  textAt(266, PWR_Y + 60, u8g2_font_logisoso38_tr, oldW ? COL_OLD : COL_TEXT, "W");
+
+  static constexpr int BAR_X = 8, BAR_Y = 98, BAR_W = SCR_W - 16, BAR_H = 8;
+  frame.fillRoundRect(BAR_X, BAR_Y, BAR_W, BAR_H, 3, COL_CARD_BOT);
+  int fill = barPixels(d.watts, BAR_W);
+  if (fill > 0) frame.fillRoundRect(BAR_X, BAR_Y, max(fill, 6), BAR_H, 3, oldW ? COL_OLD : COL_LEVEL[powerLevel(d.watts)]);
+
+  static constexpr int MID = 164;
+  uint16_t ce = oldE ? COL_OLD : COL_TEXT, cg = oldG ? COL_OLD : COL_TEXT;
+  textAt(8, 122, u8g2_font_helvB10_tf, COL_LABEL, "ELEC TODAY");
+  textAt(MID + 8, 122, u8g2_font_helvB10_tf, COL_LABEL, "GAS TODAY");
+  textAt(8, 144, u8g2_font_helvB18_tf, ce, ec);
+  textAt(MID + 8, 144, u8g2_font_helvB18_tf, cg, gc);
+  textAt(8, 165, u8g2_font_helvB14_tf, ce, ek);
+  textAt(MID + 8, 165, u8g2_font_helvB14_tf, cg, gk);
+  frame.drawFastVLine(MID - 4, 112, 54, COL_CARD_TOP);
+  return true;
+}
+
+// ------------------------------------------------------------------ lights page
+// LumaBoard passes changes on to Home Assistant, and only for the lights on its own list.
+static SemaphoreHandle_t lightsLock;
+static LightState lights[NUM_LIGHTS];
+static volatile uint32_t lightsReplyMs = 0;  // millis() of the last good reply, 0 = none yet
+static volatile bool lightsOpen = false;
+struct LightCmd {
+  int8_t light;  // -1 = just look
+  bool on;
+};
+static QueueHandle_t lightCmds;
+
+static void lightsTask(void *) {
+  for (;;) {
+    LightCmd cmd;
+    // Look every 3 s while the page is open; otherwise sleep until something is asked for.
+    bool asked = xQueueReceive(lightCmds, &cmd, lightsOpen ? pdMS_TO_TICKS(3000) : portMAX_DELAY);
+    if (asked && cmd.light >= 0) {
+      HTTPClient http;
+      http.setConnectTimeout(3000);
+      http.setTimeout(6000);
+      char body[96];
+      snprintf(body, sizeof body, "{\"entity\":\"%s\",\"on\":%s}", LIGHTS[cmd.light].id, cmd.on ? "true" : "false");
+      int code = -1;
+      if (http.begin(LIGHTS_URL "/set")) {
+        http.addHeader("Content-Type", "application/json");
+        code = http.POST(body);
+      }
+      // A refusal by Home Assistant comes back as 200 with "ok": false.
+      bool ok = false;
+      if (code == 200) {
+        JsonDocument doc;
+        ok = !deserializeJson(doc, http.getString()) && (doc["ok"] | false);
+      }
+      http.end();
+      Serial.printf("# light %d %s: %s (%d)\n", cmd.light, cmd.on ? "on" : "off", ok ? "done" : "refused", code);
+      if (!ok) {
+        xSemaphoreTake(lightsLock, portMAX_DELAY);
+        lights[cmd.light].refused();
+        xSemaphoreGive(lightsLock);
+      }
+      if (uxQueueMessagesWaiting(lightCmds)) continue;
+    }
+    if (!lightsOpen) continue;
+    HTTPClient http;
+    http.setConnectTimeout(3000);
+    http.setTimeout(6000);
+    if (http.begin(LIGHTS_URL) && http.GET() == 200) {
+      String s = http.getString();
+      xSemaphoreTake(lightsLock, portMAX_DELAY);
+      if (lightsParse(s.c_str(), lights, millis())) lightsReplyMs = millis() | 1;
+      xSemaphoreGive(lightsLock);
+    }
+    http.end();
+  }
+}
+
+static void lightAsk(int i, bool on) {
+  LightCmd cmd = {(int8_t)i, on};
+  if (xQueueSend(lightCmds, &cmd, 0) != pdTRUE) return;
+  if (i < 0) return;
+  xSemaphoreTake(lightsLock, portMAX_DELAY);
+  lights[i].ask(on, millis());
+  xSemaphoreGive(lightsLock);
+}
+
+// Returns true if the tap means "leave the page".
+static bool lightsTap(int x, int y) {
+  int hit = lightsHit(x, y, NUM_LIGHTS);
+  if (hit == HIT_EXIT) return true;
+  LightState now[NUM_LIGHTS];
+  xSemaphoreTake(lightsLock, portMAX_DELAY);
+  memcpy(now, lights, sizeof now);
+  xSemaphoreGive(lightsLock);
+  for (int i = 0; i < NUM_LIGHTS; i++) {
+    if (!now[i].known) continue;
+    if (hit == i) lightAsk(i, !now[i].on);
+    if (hit == HIT_ALL_OFF && now[i].on) lightAsk(i, false);
+  }
+  return false;
+}
+
+static void textMid(const Rect &r, int y, const uint8_t *font, uint16_t col, const char *s) {
+  u8f.begin(frame);
+  u8f.setFont(font);
+  textAt(r.x + (r.w - u8f.getUTF8Width(s)) / 2, y, font, col, s);
+}
+
+static bool drawLights(bool force) {
+  LightState now[NUM_LIGHTS];
+  xSemaphoreTake(lightsLock, portMAX_DELAY);
+  memcpy(now, lights, sizeof now);
+  xSemaphoreGive(lightsLock);
+  uint32_t reply = lightsReplyMs;
+  bool lost = !reply || millis() - reply > 15000;
+  char sig[NUM_LIGHTS + 2] = {};
+  bool anyOn = false;
+  for (int i = 0; i < NUM_LIGHTS; i++) {
+    bool ok = now[i].known && !lost;
+    sig[i] = !ok ? '?' : now[i].on ? '1' : '0';
+    anyOn |= ok && now[i].on;
+  }
+  sig[NUM_LIGHTS] = lost ? 'x' : '-';
+  static char lastSig[NUM_LIGHTS + 2];
+  if (!force && !strcmp(sig, lastSig)) return false;
+  strcpy(lastSig, sig);
+
+  frame.fillScreen(COL_BG);
+  textAt(8, 18, u8g2_font_helvB12_tf, COL_LABEL, "OFFICE LIGHTS");
+  textAt(SCR_W - 8, 18, u8g2_font_helvB12_tf, COL_TEXT, "CLOCK >", true);
+  static const uint16_t COL_LIT = rgb(255, 180, 40);
+  for (int i = 0; i < NUM_LIGHTS; i++) {
+    Rect r = lightRect(i, NUM_LIGHTS);
+    bool ok = sig[i] != '?', on = sig[i] == '1';
+    frame.fillRoundRect(r.x, r.y, r.w, r.h, 8, on ? COL_LIT : COL_CARD_BOT);
+    uint16_t col = on ? COL_BG : ok ? COL_TEXT : COL_OLD;
+    bool tall = r.h > 60, two = LIGHTS[i].line2[0];
+    const uint8_t *font = tall ? u8g2_font_helvB14_tf : u8g2_font_helvB10_tf;
+    int step = tall ? 20 : 13, y = r.y + (tall ? (two ? 28 : 38) : (two ? 15 : 20));
+    textMid(r, y, font, col, LIGHTS[i].line1);
+    if (two) textMid(r, y + step, font, col, LIGHTS[i].line2);
+    textMid(r, r.y + r.h - (tall ? 14 : 5), tall ? u8g2_font_helvB18_tf : font, col, !ok ? "--" : on ? "ON" : "OFF");
+  }
+  frame.fillRoundRect(ALL_OFF.x, ALL_OFF.y, ALL_OFF.w, ALL_OFF.h, 8, COL_CARD_TOP);
+  textMid(ALL_OFF, ALL_OFF.y + 24, u8g2_font_helvB14_tf, anyOn ? COL_TEXT : COL_OLD, lost ? "NO ANSWER" : "ALL OFF");
+  return true;
 }
 
 // ------------------------------------------------------------------ colour inversion (BOOT button)
@@ -443,8 +713,9 @@ static bool touchRead(int *px, int *py) {
 
 // True once per tap, with a lockout so one touch (which can pulse INT several
 // times) counts once. *edgeUs gets when the finger landed, for latency logging.
-// *screenX gets the landscape x (0..319) of the tap, or -1 if unknown.
-static bool tapped(uint32_t now, uint32_t *edgeUs, int *screenX) {
+// *screenX and *screenY get where it was in the picture, or -1 if unknown.
+// The controller's x runs the opposite way to the panel's columns.
+static bool tapped(uint32_t now, uint32_t *edgeUs, int *screenX, int *screenY) {
   static uint32_t lastTap = 0;
   uint32_t e = tpEdgeUs;
   if (!e) return false;
@@ -457,18 +728,19 @@ static bool tapped(uint32_t now, uint32_t *edgeUs, int *screenX) {
   *edgeUs = e;
   // Landscape x runs along the panel's long (y) axis, reversed when upside down.
   *screenX = havePos ? (upsideDown ? SCR_W - 1 - py : py) : -1;
-  if (havePos) Serial.printf("# touch panel x %d y %d -> screen x %d\n", px, py, *screenX);
+  *screenY = havePos ? (upsideDown ? SCR_H - 1 - px : px) : -1;
+  if (havePos) Serial.printf("# touch panel x %d y %d -> screen %d,%d\n", px, py, *screenX, *screenY);
   return true;
 }
 
-// ------------------------------------------------------------------ Wi-Fi tools
-// Tap cycles: clock -> Connection -> Networks -> Channels -> Tests -> clock.
-// After a minute without a tap it goes back to the clock.
+// ------------------------------------------------------------------ pages
+// A tap goes clock -> energy -> lights. On the lights page the top strip goes back to the
+// clock. A minute without a touch goes back to the clock from either page, which also means
+// a stray tap later can't switch a light.
+enum Page { PAGE_CLOCK, PAGE_ENERGY, PAGE_LIGHTS };
 static constexpr uint32_t PAGE_TIMEOUT_MS = 60000;
 
 // ------------------------------------------------------------------ main
-static bool timeValid() { return time(nullptr) > 1700000000; }
-
 void setup() {
   Serial.begin(115200);
   // USB serial writes block when no PC program has the port open, which froze the
@@ -508,6 +780,11 @@ void setup() {
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   configTzTime(POSIX_TZ, NTP_SERVER);
+  meterLock = xSemaphoreCreateMutex();
+  lightsLock = xSemaphoreCreateMutex();
+  lightCmds = xQueueCreate(12, sizeof(LightCmd));
+  xTaskCreate(lightsTask, "lights", 8192, nullptr, 1, nullptr);
+  xTaskCreate(meterTask, "meter", 8192, nullptr, 1, nullptr);
 }
 
 void loop() {
@@ -522,12 +799,23 @@ void loop() {
     Serial.printf("# wifi status %d%s\n", ws, ws == WL_CONNECTED ? (" ip " + WiFi.localIP().toString()).c_str() : "");
   }
 
+  // The Wi-Fi library sometimes gives up after a failed join or a dropped link, so start again.
+  static uint32_t wifiTryMs = 0;
+  if (ws == WL_CONNECTED) {
+    wifiTryMs = now;
+  } else if (now - wifiTryMs > WIFI_RETRY_MS) {
+    wifiTryMs = now;
+    Serial.println("# wifi: joining again");
+    WiFi.disconnect();
+    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  }
+
   static bool edgeTestCleared = false;
   if (!edgeTestCleared && now > 8000) {
     edgeTestCleared = true;
     drawStatic();
     int a = SCR_W, b = -1;
-    updateFlaps(now, &a, &b);  // redraw the cards before pushing, so nothing blinks
+    updateFlaps(flaps, now, &a, &b);  // redraw the cards before pushing, so nothing blinks
     pushFrame();
   }
 
@@ -583,69 +871,94 @@ void loop() {
     setTargets(hhmm, ss, date);
   }
 
-  // Tap: step through the Wi-Fi pages, then back to the clock.
-  static int page = -1;  // -1 = clock
-  static uint32_t lastTapMs = 0, lastPageDraw = 0;
-  WifiDiag::poll();
+  static Page page = PAGE_CLOCK;
+  static uint32_t lastPageDraw = 0, lastTapMs = 0;
   uint32_t tapEdgeUs = 0;
-  int tapX = -1;
-  bool tap = tapped(now, &tapEdgeUs, &tapX);
-  // Serial testing from the PC: 't' or ']' = tap right (forward), '[' = tap left (back).
+  int tapX = -1, tapY = -1;
+  bool tap = tapped(now, &tapEdgeUs, &tapX, &tapY);
+  // Serial testing from the PC: 't' = tap (the top strip), '1'.. = tap that light, 'a' = tap All off,
+  //  'f' = send the picture, 'd' = drop Wi-Fi.
   while (Serial.available()) {
     char c = Serial.read();
-    if (c == 't' || c == ']' || c == '[') {
+    if (c == 't' || c == 'a' || (c >= '1' && c < '1' + NUM_LIGHTS)) {
       tap = true;
       tapEdgeUs = micros() | 1;
-      tapX = c == '[' ? 0 : SCR_W - 1;
-    } else {
-      WifiDiag::debugCommand(c);
+      Rect r = c == 't' ? EXIT_STRIP : c == 'a' ? ALL_OFF : lightRect(c - '1', NUM_LIGHTS);
+      tapX = r.x + r.w / 2;
+      tapY = r.y + r.h / 2;
+    } else if (c == 'd') {
+      WiFi.disconnect();
+    } else if (c == 'f') {
+      // Send the picture to the PC (tools/screenshot.py). Only here is it worth waiting for the port.
+      Serial.setTxTimeoutMs(500);
+      Serial.printf("\n#FRAME %d %d\n", SCR_W, SCR_H);
+      const uint8_t *p = (const uint8_t *)frame.getBuffer();
+      for (size_t left = SCR_W * SCR_H * 2; left;) {
+        size_t n = Serial.write(p, min(left, (size_t)1024));
+        if (!n) break;
+        p += n;
+        left -= n;
+      }
+      Serial.setTxTimeoutMs(0);
     }
   }
-  bool backToClock = false;
+  Page before = page;
   if (tap) {
-    // Right half goes forward, left half goes back. The clock sits between the
-    // last page and the first, so left from the clock opens Tests.
     lastTapMs = now;
-    bool back = tapX >= 0 && tapX < SCR_W / 2;
-    if (back) page = page < 0 ? WifiDiag::PAGE_COUNT - 1 : page - 1;
-    else page++;
-    if (page < 0 || page >= WifiDiag::PAGE_COUNT) {
-      backToClock = true;
-    } else {
-      WifiDiag::enter((WifiDiag::Page)page);
-      lastPageDraw = 0;
-    }
-  } else if (page >= 0 && now - lastTapMs > PAGE_TIMEOUT_MS) {
-    backToClock = true;
+    if (page == PAGE_CLOCK) page = PAGE_ENERGY;
+    else if (page == PAGE_ENERGY) page = PAGE_LIGHTS;
+    else if (lightsTap(tapX, tapY)) page = PAGE_CLOCK;
+  } else if (page != PAGE_CLOCK && now - lastTapMs > PAGE_TIMEOUT_MS) {
+    page = PAGE_CLOCK;
+    Serial.println("# timeout -> clock");
   }
-  if (backToClock) {
-    page = -1;
-    WifiDiag::leave();
+  if (page != before) {
+    lastPageDraw = 0;
+    lightsOpen = page == PAGE_LIGHTS;
+    if (lightsOpen) lightAsk(-1, false);  // look now rather than in 3 s
+  }
+  if (page != before && page == PAGE_CLOCK) {
     for (auto &f : flaps) {  // snap to the current time rather than rattling through
       f.shown = f.next = f.target;
       f.flipStart = 0;
     }
     drawStatic();
     int a = SCR_W, b = -1;
-    updateFlaps(now, &a, &b);
+    updateFlaps(flaps, now, &a, &b);
     pushFrame();
   }
-  if (page >= 0 && (lastPageDraw == 0 || now - lastPageDraw >= 500)) {
-    lastPageDraw = now;
-    WifiDiag::draw((WifiDiag::Page)page, frame, u8f, SCR_W, SCR_H,
-                   1.0f - (now - lastTapMs) / (float)PAGE_TIMEOUT_MS);
-    pushFrame();
+  if (page == PAGE_ENERGY) {
+    // The first draw shows the figures at once; after that they flip.
+    bool first = lastPageDraw == 0;
+    int a = SCR_W, b = -1;
+    if (first || now - lastPageDraw >= 500) {
+      lastPageDraw = now ? now : 1;
+      if (drawEnergy(first)) a = 0, b = SCR_W - 1;
+      if (first) {
+        for (auto &f : powerFlaps) {
+          f.shown = f.next = f.target;
+          f.flipStart = 0;
+        }
+      }
+    }
+    updateFlaps(powerFlaps, now, &a, &b);
+    pushFrame(a, b);
+  }
+  if (page == PAGE_LIGHTS && (tap || lastPageDraw == 0 || now - lastPageDraw >= 100)) {
+    bool first = lastPageDraw == 0;
+    lastPageDraw = now ? now : 1;
+    if (drawLights(first)) pushFrame();
   }
   if (tap) Serial.printf("# tap -> page %d, screen updated %lu ms after touch, free heap %lu (largest %lu)\n",
                          page, (micros() - tapEdgeUs) / 1000, ESP.getFreeHeap(), ESP.getMaxAllocHeap());
-  if (page >= 0) {
+  if (page != PAGE_CLOCK) {
     delay(5);
     return;
   }
 
   int x0 = SCR_W, x1 = -1;
   uint32_t t0 = micros();
-  updateFlaps(now, &x0, &x1);
+  updateFlaps(flaps, now, &x0, &x1);
   uint32_t t1 = micros();
   pushFrame(x0, x1);
   uint32_t t2 = micros();
