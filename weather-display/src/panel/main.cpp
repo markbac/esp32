@@ -1,0 +1,279 @@
+/**
+ * @file    main.cpp
+ * @brief   CrowPanel 7" as a picture panel: LumaBoard draws the pages, this shows them.
+ *
+ * @details On the panel itself: touch, backlight and sleep, the Wi-Fi tests, SD
+ *          logs, updates over Wi-Fi, and a clock for when the server is away.
+ */
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <ESPmDNS.h>
+#include <WebServer.h>
+
+#include "air_survey.h"
+#include "board_config.h"
+#include "config.h"
+#include "connectivity.h"
+#include "display.h"
+#include "log.h"
+#include "net_test.h"
+#include "remote.h"
+#include "secrets_include.h"
+#include "settings.h"
+#include "ui_draw.h"
+#include "update.h"
+#include "wifi_scan.h"
+
+#ifndef PANEL_SERVER
+#define PANEL_SERVER "http://your-server:8107"
+#endif
+#ifndef OTA_PASSWORD
+#define OTA_PASSWORD ""
+#endif
+
+using namespace UiDraw;
+
+namespace {
+
+WebServer server(80);
+bool netMode = false;    ///< Showing the panel's own Network pages.
+bool wasOnline = false;
+bool asleep = false;
+bool redraw = true;
+int backlight = -1;
+uint32_t wakeUntilMs = 0, lastTouch = 0, lastRender = 0, lastSlow = 0, lastFlush = 0;
+uint32_t drawMs = 0;
+bool wasDown = false, swallow = false;
+int startX = 0, startY = 0, lastX = 0, lastY = 0;
+
+const char *const TABS[] = {"Signal", "Crowding", "Test", "Monitor", "Help", "Back"};
+constexpr int TAB_COUNT = 6, BTN_NETWORK = 900;
+
+bool due(uint32_t &last, uint32_t ms) {
+  if (millis() - last < ms) return false;
+  last = millis();
+  return true;
+}
+
+void clockText(char *buf, size_t n) {
+  tm t;
+  if (Net::localTime(t)) snprintf(buf, n, "%02d:%02d", t.tm_hour, t.tm_min);
+  else strlcpy(buf, "--:--", n);
+}
+
+void drawNetwork() {
+  clearButtons(state.page);
+  canvas.fillScreen(C::BG);
+  switch (state.page) {
+    case Page::NetCrowd: pageNetCrowd(); break;
+    case Page::NetTest: pageNetTest(); break;
+    case Page::NetMonitor: pageNetMonitor(); break;
+    case Page::NetHelp: pageNetHelp(); break;
+    default: pageWifi();
+  }
+  canvas.fillRect(0, 0, W, TOP_H, C::BAR);
+  char now[8];
+  clockText(now, sizeof(now));
+  text(now, 12, TOP_H / 2, F::M, C::TEXT, td::middle_left);
+  text("Network", W / 2, TOP_H / 2, F::M, C::TEXT, td::middle_center);
+  wifiBars(W - 36, 13, Net::bars(), Net::connected());
+  canvas.fillRect(0, TAB_Y, W, TAB_H, C::BAR);
+  for (int i = 0; i < TAB_COUNT; ++i) {
+    const bool on = static_cast<int>(state.page) == static_cast<int>(Page::Wifi) + i;
+    const int x = i * W / TAB_COUNT, w = W / TAB_COUNT;
+    if (on && i < TAB_COUNT - 1) canvas.fillRect(x, TAB_Y, w, TAB_H, C::CARD2);
+    text(TABS[i], x + w / 2, TAB_Y + TAB_H / 2, F::S, on || i == TAB_COUNT - 1 ? C::ACCENT : C::MUTED, td::middle_center);
+  }
+}
+
+void drawOffline() {
+  clearButtons(state.page);
+  canvas.fillScreen(C::BG);
+  char now[8];
+  clockText(now, sizeof(now));
+  text(now, W / 2, 150, F::HUGE, C::TEXT, td::middle_center);
+  text(Net::connected() ? "Can't reach LumaBoard" : "No Wi-Fi", W / 2, 260, F::M, C::MUTED, td::middle_center);
+  text("Trying again by itself", W / 2, 296, F::S, C::DIM, td::middle_center);
+  button(BTN_NETWORK, W / 2 - 120, 350, 240, 56, "Network tools");
+}
+
+void drawPicture(const uint8_t *jpg, size_t len) {
+  if (!canvas.drawJpg(jpg, len, 0, 0)) Log::println("[panel] picture couldn't be drawn");
+}
+
+void render() {
+  const uint32_t t0 = millis();
+  if (netMode) drawNetwork();
+  else if (!Remote::online()) drawOffline();
+  else if (!Remote::picture(redraw, drawPicture)) return;  // Nothing new.
+  canvas.pushSprite(&Display::lcd(), 0, 0);
+  drawMs = millis() - t0;
+  redraw = false;
+}
+
+void openNetwork(bool open) {
+  netMode = open;
+  Remote::setActive(!open);  // The air survey needs the radio to itself.
+  redraw = true;
+}
+
+void tap(int x, int y) {
+  redraw = true;
+  if (!netMode) {
+    if (!Remote::online()) {
+      if (buttonAt(x, y) == BTN_NETWORK) openNetwork(true);
+      return;
+    }
+    redraw = false;
+    // Shown at once, before the server answers; the next picture covers it.
+    if (Remote::tap(x, y)) Display::lcd().drawCircle(x, y, 22, C::ACCENT);
+    return;
+  }
+  if (y >= TAB_Y) {
+    const int i = constrain(x * TAB_COUNT / W, 0, TAB_COUNT - 1);
+    if (i == TAB_COUNT - 1) openNetwork(false);
+    else state.page = static_cast<Page>(static_cast<int>(Page::Wifi) + i);
+    return;
+  }
+  switch (state.page) {
+    case Page::Wifi: tapWifi(x, y); break;
+    case Page::NetCrowd: tapNetCrowd(x, y); break;
+    case Page::NetTest: tapNetTest(x, y); break;
+    case Page::NetMonitor: tapNetMonitor(x, y); break;
+    default: break;
+  }
+}
+
+void touch() {
+  int x = 0, y = 0;
+  const bool down = Display::touch(x, y);
+  if (down && (asleep || static_cast<int32_t>(wakeUntilMs - millis()) > 0)) wakeUntilMs = millis() + CP_WAKE_MS;
+  if (asleep && down) swallow = true;  // The touch that wakes the screen doesn't press anything.
+  if (swallow) {
+    swallow = down;
+    wasDown = false;
+    return;
+  }
+  if (down) {
+    if (!wasDown) startX = x, startY = y;
+    lastX = x, lastY = y;
+  } else if (wasDown) {
+    const int dx = lastX - startX, dy = lastY - startY;
+    if (abs(dx) < CP_TAP_MAX_MOVE_PX && abs(dy) < CP_TAP_MAX_MOVE_PX) {
+      tap(startX, startY);
+    } else if (netMode && abs(dy) > CP_DRAG_MIN_PX) {
+      if (state.page == Page::Wifi) dragWifi(dy);
+      if (state.page == Page::NetMonitor) dragNetMonitor(dy);
+      redraw = true;
+    }
+  }
+  wasDown = down;
+}
+
+void updateBacklight() {
+  const SettingsData cfg = Settings::get();
+  tm t;
+  const bool sleepNow = cfg.sleepEnabled && Net::localTime(t) && static_cast<int32_t>(wakeUntilMs - millis()) <= 0 &&
+                        Settings::inSleepWindow(cfg, t.tm_hour * 60 + t.tm_min);
+  if (asleep && !sleepNow) redraw = true;
+  asleep = sleepNow;
+  const int want = asleep ? 0 : cfg.backlightDay;
+  if (want != backlight) Display::setBrightness(backlight = want);
+}
+
+void showUpdating() {
+  canvas.fillScreen(C::BG);
+  text("Updating", W / 2, H / 2 - 20, F::L, C::TEXT, td::middle_center);
+  text("Keep the power on", W / 2, H / 2 + 30, F::S, C::MUTED, td::middle_center);
+  canvas.pushSprite(&Display::lcd(), 0, 0);
+  Remote::setActive(false);
+  redraw = true;  // If the update is refused, the page comes back.
+}
+
+void sendStatus() {
+  const Remote::Stats s = Remote::stats();
+  JsonDocument d;
+  d["built"] = __DATE__ " " __TIME__;
+  d["firmware"] = Update7::state();
+  d["sizeKB"] = ESP.getSketchSize() / 1024;
+  d["slotKB"] = ESP.getFreeSketchSpace() / 1024;
+  d["server"] = PANEL_SERVER;
+  d["online"] = Remote::online();
+  d["pictures"] = s.frames;
+  d["pictureBytes"] = s.lastBytes;
+  d["drawMs"] = drawMs;
+  d["tapMs"] = s.lastTapMs;
+  d["failures"] = s.failures;
+  d["rssi"] = Net::rssi();
+  d["upSeconds"] = millis() / 1000;
+  d["freeHeap"] = ESP.getFreeHeap();
+  d["leastFreeHeap"] = ESP.getMinFreeHeap();
+  String out;
+  serializeJson(d, out);
+  server.send(200, "application/json", out);
+}
+
+}  // namespace
+
+void setup() {
+  Serial.begin(115200);
+  delay(300);
+  Log::println("\n=== CrowPanel picture panel ===");
+  canvas.setColorDepth(16);
+  canvas.setPsram(true);
+  if (!Display::begin() || !canvas.createSprite(W, H)) Log::println("[setup] display problem");
+  state.page = Page::Wifi;
+  canvas.fillScreen(C::BG);
+  text("Connecting to Wi-Fi", W / 2, H / 2, F::M, C::TEXT, td::middle_center);
+  canvas.pushSprite(&Display::lcd(), 0, 0);
+
+  Log::begin();
+  Log::bootReport();
+  Settings::begin();
+  updateBacklight();
+  const SettingsData cfg = Settings::get();
+  bool ok = false;
+  if (cfg.wifiSsid.length()) ok = Net::begin(cfg.wifiSsid.c_str(), cfg.wifiPassword.c_str(), WIFI_CONNECT_TIMEOUT_MS);
+  if (!ok) Net::begin(WIFI_SSID, WIFI_PASSWORD, WIFI_CONNECT_TIMEOUT_MS);
+  Net::beginTime(POSIX_TZ);
+
+  static const char *HEADERS[] = {"X-Update"};
+  server.collectHeaders(HEADERS, 1);
+  server.on("/", HTTP_GET, [] {
+    server.sendHeader("Location", "/api/panel.json");
+    server.send(302);
+  });
+  server.on("/api/panel.json", HTTP_GET, sendStatus);
+  Log::registerRoutes(server);
+  NetTest::registerRoutes(server);
+  WifiScan::registerRoutes(server);
+  AirSurvey::registerRoutes(server);
+  Update7::registerRoutes(server, OTA_PASSWORD, showUpdating);
+  server.begin();
+  if (MDNS.begin(HOSTNAME)) MDNS.addService("http", "tcp", 80);
+  if (!Remote::begin(PANEL_SERVER)) Log::println("[setup] no memory for pictures");
+}
+
+void loop() {
+  server.handleClient();
+  if (due(lastTouch, CP_TOUCH_POLL_MS)) touch();
+  if (Remote::networkAsked()) openNetwork(true);
+  const bool online = Remote::online();
+  if (online != wasOnline) {
+    wasOnline = online;
+    redraw = true;
+  }
+  // Pictures are drawn as they arrive; the panel's own pages once a second.
+  if (!asleep && (redraw || (online && !netMode) || due(lastRender, CP_RENDER_MS))) render();
+  if (due(lastSlow, 1000)) {
+    updateBacklight();
+    Net::maintain();
+    Update7::poll(Net::connected());
+    WifiScan::poll();
+    AirSurvey::poll();
+    if (!netMode) Remote::setActive(!asleep && !NetTest::running() && !AirSurvey::active());
+    Settings::flush();
+  }
+  if (due(lastFlush, 5000)) Log::flush();
+  delay(2);
+}

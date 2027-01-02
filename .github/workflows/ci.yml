@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        env: [crowpanel_7, feather_s3_reverse_tft]
+        env: [crowpanel_7, feather_s3_reverse_tft, crowpanel_thin]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

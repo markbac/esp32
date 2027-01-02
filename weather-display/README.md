@@ -42,6 +42,16 @@ pio run -e feather_s3_reverse_tft -t upload
 
 On Windows, `scripts/flash.ps1` handles the Feather switching to a new COM port partway through an upload.
 
+## Picture panel (trial)
+
+`crowpanel_thin` turns the CrowPanel into a screen for [LumaBoard](https://github.com/markbac/lumaboard): the server draws 800 x 480 pages and the panel shows the pictures and sends taps back. The Wi-Fi tests, SD card logs, sleep mode and a clock for when the server is away stay on the panel. The firmware fills 74% of a 1.9 MB slot, so there is room for two and it can be **updated over Wi-Fi**.
+
+1. Set `PANEL_SERVER` and `OTA_PASSWORD` in `include/secrets.h`.
+2. First time, over USB: `pio run -e crowpanel_thin -t upload`. This changes the flash layout and **erases the history log** (download the CSV from `http://weather7.local` first). Settings and the SD card are kept.
+3. Afterwards, over Wi-Fi: `pio run -e crowpanel_thin`, then `python scripts/update_panel.py`. New firmware is kept after 30 seconds of Wi-Fi; if it crashes or can't connect, the panel goes back to the old one.
+
+`http://weather7.local/api/panel.json` shows sizes, timings and failures. To go back to the full weather station, flash `crowpanel_7` over USB. Not in the trial yet: the web settings page and night dimming.
+
 ## Settings
 
 Open `http://weather7.local/settings` (or `weather.local` for the Feather) to set the Home Assistant URL and token, home-lab hosts and ports, Sonos speakers, backlight levels, auto page (on/off, seconds per page, which pages), sleep mode (on/off, sleep and wake times), the flight radius, Wi-Fi and an optional settings password. Secrets are **write-only**: they are never shown or returned, only reported as set/not set.
