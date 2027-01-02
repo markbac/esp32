@@ -40,12 +40,25 @@ bool redraw = true;
 int backlight = -1;
 uint32_t wakeUntilMs = 0, lastTouch = 0, lastRender = 0, lastSlow = 0, lastFlush = 0;
 uint32_t drawMs = 0;
+uint32_t sizeKB = 0, slotKB = 0;  ///< Read once: reading flash holds up the screen.
 float refreshHz = 0;  ///< Measured over the last second or so.
 bool wasDown = false, swallow = false;
 int startX = 0, startY = 0, lastX = 0, lastY = 0;
 
 const char *const TABS[] = {"Signal", "Crowding", "Test", "Monitor", "Help", "Back"};
 constexpr int TAB_COUNT = 6, BTN_NETWORK = 900;
+
+/** @brief Copy the finished page to the screen in strips: all at once, it would starve the screen's refresh. */
+void showCanvas() {
+  constexpr int STRIP = 8;
+  auto &lcd = Display::lcd();
+  for (int y = 0; y < H; y += STRIP) {
+    lcd.setClipRect(0, y, W, STRIP);
+    canvas.pushSprite(&lcd, 0, 0);
+    delayMicroseconds(300);
+  }
+  lcd.clearClipRect();
+}
 
 bool due(uint32_t &last, uint32_t ms) {
   if (millis() - last < ms) return false;
@@ -104,7 +117,7 @@ void render() {
   if (netMode) drawNetwork();
   else if (!Remote::online()) drawOffline();
   else if (!Remote::picture(redraw, drawPicture)) return;  // Nothing new.
-  canvas.pushSprite(&Display::lcd(), 0, 0);
+  showCanvas();
   drawMs = millis() - t0;
   redraw = false;
 }
@@ -183,7 +196,7 @@ void showUpdating() {
   canvas.fillScreen(C::BG);
   text("Updating", W / 2, H / 2 - 20, F::L, C::TEXT, td::middle_center);
   text("Keep the power on", W / 2, H / 2 + 30, F::S, C::MUTED, td::middle_center);
-  canvas.pushSprite(&Display::lcd(), 0, 0);
+  showCanvas();
   Remote::setActive(false);
   redraw = true;  // If the update is refused, the page comes back.
 }
@@ -205,14 +218,19 @@ void sendStatus() {
   d["id"] = Update7::id();
   d["built"] = __DATE__ " " __TIME__;
   d["firmware"] = Update7::state();
-  d["sizeKB"] = ESP.getSketchSize() / 1024;
-  d["slotKB"] = ESP.getFreeSketchSpace() / 1024;
+  d["sizeKB"] = sizeKB;
+  d["slotKB"] = slotKB;
   d["server"] = PANEL_SERVER;
   d["online"] = Remote::online();
   d["pictures"] = s.frames;
   d["pictureBytes"] = s.lastBytes;
   d["drawMs"] = drawMs;
   d["refreshHz"] = refreshHz;
+  uint32_t worstRefill = 0;
+  const uint32_t lateRefills = Display::lateRefills(worstRefill);
+  d["lateRefills"] = lateRefills;       // Since the last request; each is a wrong strip on the screen.
+  d["usualRefill"] = Display::refillPercent();
+  d["slowestRefill"] = worstRefill;     // Percent of the time allowed.
   d["tapMs"] = s.lastTapMs;
   d["failures"] = s.failures;
   d["rssi"] = Net::rssi();
@@ -236,8 +254,10 @@ void setup() {
   state.page = Page::Wifi;
   canvas.fillScreen(C::BG);
   text("Connecting to Wi-Fi", W / 2, H / 2, F::M, C::TEXT, td::middle_center);
-  canvas.pushSprite(&Display::lcd(), 0, 0);
+  showCanvas();
 
+  sizeKB = ESP.getSketchSize() / 1024;
+  slotKB = ESP.getFreeSketchSpace() / 1024;
   Log::begin();
   Log::bootReport();
   Settings::begin();

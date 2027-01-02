@@ -11,7 +11,7 @@
 #include <lgfx/v1/platforms/esp32s3/Panel_RGB.hpp>
 
 #include "board_config.h"
-#ifdef CP_BOUNCE_LINES
+#ifdef CP_SCREEN_BUFFERS
 #include "../panel/bounce_bus.h"
 using ScreenBus = BounceBus;
 #else
@@ -187,8 +187,12 @@ void setBrightness(uint8_t level) {
   if (device) device->setBrightness(level);
 }
 
-#ifdef CP_BOUNCE_LINES
+#ifdef CP_SCREEN_BUFFERS
 bool setPixelClock(uint32_t hz) { return device && device->bus().setPixelClock(hz); }
+
+uint32_t lateRefills(uint32_t &worstPercent) { return device ? device->bus().lateRefills(worstPercent) : 0; }
+
+uint32_t refillPercent() { return device ? device->bus().copyPercent() : 0; }
 
 uint32_t refreshes() { return device ? device->bus().refreshes() : 0; }
 #endif

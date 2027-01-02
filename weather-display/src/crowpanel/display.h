@@ -46,12 +46,21 @@ bool touch(int &x, int &y);
 /** @brief Backlight 0-255. */
 void setBrightness(uint8_t level);
 
-#ifdef CP_BOUNCE_LINES
+#ifdef CP_SCREEN_BUFFERS
 /** @brief Change the pixel clock while running (until the next restart). */
 bool setPixelClock(uint32_t hz);
 
 /** @brief Screen refreshes since start. */
 uint32_t refreshes();
+
+/**
+ * @brief Buffer refills since the last call that came too late (each shows as a wrong strip on the screen).
+ * @param[out] worstPercent  Slowest refill as a share of the time allowed; over 100 is late.
+ */
+uint32_t lateRefills(uint32_t &worstPercent);
+
+/** @brief Share of the time allowed that one refill normally takes, in percent. */
+uint32_t refillPercent();
 #endif
 
 /** @brief GT911 I2C address found at boot (0 if none). */
